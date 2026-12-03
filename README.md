@@ -1,11 +1,11 @@
 # Zen PR Tabs
 
 Pull request status on [Zen](https://zen-browser.app) tabs. A tab showing a GitHub PR
-gets the PR icon in place of the favicon, coloured by state, with a mark in the corner
+gets the PR icon in place of the favicon, coloured by state, with a badge in the corner
 for its checks. Opening a PR also opens its preview, its first failing check and the
 Sentry issues it links, right under it, and closing the PR tab closes them again.
 
-<img src="docs/tabs.png" width="389" alt="Five GitHub PR tabs in Zen's sidebar. An open PR with passing checks shows a green PR icon with a green check, and its Vercel preview tab sits under it. An open PR with failing checks has a red cross on its icon and its failing check open under it. Below them, a grey draft icon, a purple merged icon and a red closed icon.">
+<img src="docs/tabs.png" width="389" alt="Five GitHub PR tabs in Zen's sidebar. An open PR with passing checks shows a green PR icon with a green check badge, and its Vercel preview tab sits under it. An open PR with failing checks has a red badge with a cross on its icon and its failing check open under it. Below them, a grey draft icon, a purple merged icon and a red closed icon.">
 
 ## What it shows
 
@@ -16,11 +16,11 @@ Sentry issues it links, right under it, and closing the PR tab closes them again
 | Purple | Merged |
 | Red | Closed |
 
-On open and draft PRs, a corner mark shows the checks: a green check when they pass,
-a red cross when one fails, an amber dot while they run.
+On open and draft PRs, a badge in the corner shows the checks: green with a check when
+they pass, red with a cross when one fails, amber while they run.
 
-On a merged PR, the same mark shows the deploy: an amber dot while it deploys, a green
-check once it's live, a red cross if it failed. It reads the deploy statuses Vercel,
+On a merged PR, the same badge shows the deploy: amber while it deploys, green once it's
+live, red if it failed. It reads the deploy statuses Vercel,
 Netlify and similar services post on the merge commit. When a deploy was cancelled
 because the next merge started a newer one, the PR counts as deployed once that newer
 deploy succeeds, since it ships both.

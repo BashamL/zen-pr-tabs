@@ -48,55 +48,59 @@
   --zpr-state-icon: url("icons/closed.svg");
 }
 
-/* The mark is the checks on an open PR, and the deploy on a merged one. */
+/* The mark is the checks on an open PR, and the deploy on a merged one: a
+   filled badge on the icon's bottom-right corner, with a gap cut around it.
+   It sits low and to the right, clear of the draft icon's middle dot and the
+   merged icon's right-hand circle; the badge's box is on whole pixels so it
+   stays crisp at 1x. */
 .tabbrowser-tab:is([zpr-state="open"], [zpr-state="draft"], [zpr-state="merged"])[zpr-ci]:not([busy]) {
-  /* A gap in the icon where the mark sits, so neither blurs into the other. */
   & .zpr-icon {
     mask:
       var(--zpr-state-icon) center / 16px no-repeat,
-      radial-gradient(circle at 14px 14px, transparent 5.3px, black 5.8px);
+      radial-gradient(circle at 14.5px 15.5px, transparent var(--zpr-gap), black calc(var(--zpr-gap) + 0.5px));
     mask-composite: intersect;
   }
 
   & .zpr-mark {
-    display: block;
-    width: 10px;
-    height: 10px;
-    /* Centred on the icon, then moved onto its bottom-right corner: the
-       stack can be wider than the 16px icon. */
+    display: grid;
+    width: 9px;
+    height: 9px;
     place-self: center;
-    translate: 6px 6px; /* whole pixels: crisp at 1x too */
+    translate: 6.5px 7.5px;
+    border-radius: 50%;
     background-color: var(--zpr-ci-color);
-    mask: var(--zpr-ci-icon) center / 10px no-repeat;
+
+    &::after {
+      content: "";
+      width: 7px;
+      height: 7px;
+      place-self: center;
+      background-color: white;
+      mask: var(--zpr-ci-glyph) center / 7px no-repeat;
+    }
   }
 }
 
-/* The merged icon's right-hand circle sits higher: the mark goes a pixel
-   lower, with a smaller gap, so the circle stays whole. */
-.tabbrowser-tab[zpr-state="merged"][zpr-ci]:not([busy]) {
-  & .zpr-icon {
-    mask:
-      var(--zpr-state-icon) center / 16px no-repeat,
-      radial-gradient(circle at 14px 15px, transparent 4.5px, black 5px);
-    mask-composite: intersect;
-  }
-
-  & .zpr-mark {
-    translate: 6px 7px;
-  }
+/* Wide enough to take the open and draft icons' bottom-right circle with it;
+   the merged icon's right-hand circle sits higher and needs a tighter gap. */
+.tabbrowser-tab {
+  --zpr-gap: 5.6px;
+}
+.tabbrowser-tab[zpr-state="merged"] {
+  --zpr-gap: 5.2px;
 }
 
 .tabbrowser-tab[zpr-ci="success"] {
   --zpr-ci-color: var(--zpr-green);
-  --zpr-ci-icon: url("icons/check.svg");
+  --zpr-ci-glyph: url("icons/badge-check.svg");
 }
 .tabbrowser-tab[zpr-ci="failure"] {
   --zpr-ci-color: var(--zpr-red);
-  --zpr-ci-icon: url("icons/x.svg");
+  --zpr-ci-glyph: url("icons/badge-x.svg");
 }
 .tabbrowser-tab[zpr-ci="pending"] {
   --zpr-ci-color: var(--zpr-amber);
-  --zpr-ci-icon: radial-gradient(circle, black 2.8px, transparent 3.3px);
+  --zpr-ci-glyph: radial-gradient(circle, black 1.3px, transparent 1.7px);
 
   & .zpr-mark {
     animation: zpr-pulse 1.6s ease-in-out infinite;
@@ -105,7 +109,7 @@
 
 @keyframes zpr-pulse {
   50% {
-    opacity: 0.35;
+    opacity: 0.5;
   }
 }
 
