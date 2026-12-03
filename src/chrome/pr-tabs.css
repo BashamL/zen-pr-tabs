@@ -1,0 +1,95 @@
+/* Zen PR Tabs: the PR icon replaces the favicon, coloured by state, with a
+ * check mark in the corner. Colours follow GitHub's. */
+
+.zpr-icon,
+.zpr-mark {
+  display: none;
+  grid-area: 1 / 1;
+  pointer-events: none;
+}
+
+.tabbrowser-tab[zpr-state]:not([busy]) {
+  & .tab-icon-image {
+    opacity: 0 !important;
+  }
+
+  & .zpr-icon {
+    display: block;
+    width: 16px;
+    height: 16px;
+    place-self: center;
+    background-color: var(--zpr-state-color);
+    mask: var(--zpr-state-icon) center / 16px no-repeat;
+  }
+}
+
+.tabbrowser-tab[zpr-state="open"] {
+  --zpr-state-color: #3fb950;
+  --zpr-state-icon: url("icons/open.svg");
+}
+.tabbrowser-tab[zpr-state="draft"] {
+  --zpr-state-color: #8b949e;
+  --zpr-state-icon: url("icons/draft.svg");
+}
+.tabbrowser-tab[zpr-state="merged"] {
+  --zpr-state-color: #a371f7;
+  --zpr-state-icon: url("icons/merged.svg");
+}
+.tabbrowser-tab[zpr-state="closed"] {
+  --zpr-state-color: #f85149;
+  --zpr-state-icon: url("icons/closed.svg");
+}
+
+/* Checks only matter while the PR is open. */
+.tabbrowser-tab[zpr-state="open"][zpr-ci]:not([busy]),
+.tabbrowser-tab[zpr-state="draft"][zpr-ci]:not([busy]) {
+  /* A gap in the icon where the mark sits, so neither blurs into the other. */
+  & .zpr-icon {
+    mask:
+      var(--zpr-state-icon) center / 16px no-repeat,
+      radial-gradient(circle at 14px 13px, transparent 5.5px, black 6px);
+    mask-composite: intersect;
+  }
+
+  & .zpr-mark {
+    display: block;
+    width: 10px;
+    height: 10px;
+    /* Centred on the icon, then moved onto its bottom-right corner: the
+       stack can be wider than the 16px icon. */
+    place-self: center;
+    translate: 6px 5px;
+    background-color: var(--zpr-ci-color);
+    mask: var(--zpr-ci-icon) center / 10px no-repeat;
+    filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.7));
+  }
+}
+
+.tabbrowser-tab[zpr-ci="success"] {
+  --zpr-ci-color: #3fb950;
+  --zpr-ci-icon: url("icons/check.svg");
+}
+.tabbrowser-tab[zpr-ci="failure"] {
+  --zpr-ci-color: #f85149;
+  --zpr-ci-icon: url("icons/x.svg");
+}
+.tabbrowser-tab[zpr-ci="pending"] {
+  --zpr-ci-color: #d29922;
+  --zpr-ci-icon: radial-gradient(circle, black 2.8px, transparent 3.3px);
+
+  & .zpr-mark {
+    animation: zpr-pulse 1.6s ease-in-out infinite;
+  }
+}
+
+@keyframes zpr-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabbrowser-tab[zpr-ci="pending"] .zpr-mark {
+    animation: none;
+  }
+}

@@ -1,0 +1,115 @@
+# Zen PR Tabs
+
+Pull request status on [Zen](https://zen-browser.app) tabs. A tab showing a GitHub PR
+gets the PR icon in place of the favicon, coloured by state, with a mark in the corner
+for its checks. Opening a PR also opens its preview, its first failing check and the
+Sentry issues it links, right under it, and closing the PR tab closes them again.
+
+<img src="docs/tabs.png" width="389" alt="Five GitHub PR tabs in Zen's sidebar. An open PR with passing checks shows a green PR icon with a green check, and its Vercel preview tab sits under it. An open PR with failing checks has a red cross on its icon and its failing check open under it. Below them, a grey draft icon, a purple merged icon and a red closed icon.">
+
+## What it shows
+
+| Icon colour | PR state |
+| --- | --- |
+| Green | Open |
+| Grey | Draft |
+| Purple | Merged |
+| Red | Closed |
+
+On open and draft PRs, a corner mark shows the checks: a green check when they pass,
+a red cross when one fails, an amber dot while they run.
+
+Status refreshes every minute, when you switch to the tab, and when the page loads.
+It also works on tabs Zen has unloaded. GitHub's own favicon only changes while the
+page is open.
+
+Right-click a PR tab for:
+
+- the failing or running checks, by name (click to open the first failing one)
+- **Open PR Tree**, to open what isn't open yet, for example once a preview is ready
+- **Close PR Tree**
+- **Refresh PR Status**
+
+## The PR tree
+
+When you open a PR that is open or a draft, these open as tabs right after it:
+
+- each preview deployment GitHub knows about for the PR's latest commit, from any
+  environment whose name starts with "Preview", which is how Vercel names them
+- the first failing check, when one fails
+- up to three Sentry issues linked in the PR description or comments
+
+With [Zen Tree Tabs](https://github.com/Ludonope/zen-tree-tabs) installed, they nest
+under the PR. Without it, they sit right after it.
+
+Closing the last tab showing that PR closes them. A pinned tab is never closed. PRs that
+were already open when you install the add-on don't open trees on their own; use
+**Open PR Tree** for those.
+
+## Install
+
+1. In `about:config`, set `xpinstall.signatures.required` to `false` and
+   `extensions.experiments.enabled` to `true`. The add-on changes Zen's own tab strip,
+   which takes a WebExtension experiment API, and Mozilla only signs those for its own
+   add-ons. Turning off signature checks applies to every add-on in the profile, so
+   only install `.xpi` files you trust.
+2. Download `zen-pr-tabs-<version>.xpi` from
+   [Releases](https://github.com/BashamL/zen-pr-tabs/releases), or build it with
+   `tools/build.sh`.
+3. In `about:addons`, click the gear and choose **Install Add-on From File…**.
+
+It can also run as a [Sine](https://github.com/CosmoCreeper/Sine) mod
+(`BashamL/zen-pr-tabs`), with Sine's "Enable installing JS from unofficial sources"
+turned on.
+
+## Signing in to GitHub
+
+The add-on reads PRs through the [GitHub CLI](https://cli.github.com), so it sees what
+your `gh auth login` sees, private repositories included. It looks for `gh` on your
+`PATH`, in `/opt/homebrew/bin` and in `/usr/local/bin`.
+
+Without `gh`, put a token in `extensions.zenprtabs.token`. A fine-grained token with
+read access to pull requests, commit statuses and deployments is enough. The token is
+stored in your profile in plain text.
+
+## Settings
+
+All in `about:config`:
+
+| Pref | Default | What it does |
+| --- | --- | --- |
+| `extensions.zenprtabs.autoTree` | `true` | Open a PR's tree when you open the PR |
+| `extensions.zenprtabs.previewEnvironments` | `^preview` | Which deployment environments count as previews (a regular expression, case-insensitive) |
+| `extensions.zenprtabs.pollSeconds` | `60` | How often status refreshes (at least 15) |
+| `extensions.zenprtabs.ghPath` | | Full path to `gh`, when it isn't found on its own |
+| `extensions.zenprtabs.token` | | GitHub token, used instead of `gh` |
+
+A monorepo can report several preview environments per PR. To open only one, narrow
+`previewEnvironments`, for example to `web` for an environment named "Preview – web".
+
+## Development
+
+```sh
+tools/dev.sh --fresh          # throwaway Zen profile with the add-on loaded from src/
+ZTT_SRC=~/zen-tree-tabs/src tools/dev.sh   # the same, with Zen Tree Tabs alongside
+tools/marionette.py evalf tools/reload.js  # reload the script and stylesheet in every window
+tools/marionette.py eval 'return gBrowser.tabs.length'
+tools/build.sh                # dist/zen-pr-tabs-<version>.xpi
+```
+
+`dev.sh` finds Zen as `zen-browser` on Linux or in `/Applications` on macOS; set
+`ZEN_BIN` otherwise.
+
+Layout:
+
+- `src/chrome/pr-tabs.uc.js`: the entry point, shared by the add-on and Sine
+  - `pr-tabs/github.js`: PR URLs, prefs, and reading PRs through `gh` or a token
+  - `pr-tabs/badge.js`: the icon and check mark on a tab
+  - `pr-tabs/tree.js`: opening and closing a PR's related tabs
+  - `pr-tabs/controller.js`: tab events, polling, the context menu
+- `src/chrome/pr-tabs.css`: all the styling
+- `src/experiment/parent.js`: the add-on loader
+
+## Credits
+
+The PR icons are [Octicons](https://github.com/primer/octicons) by GitHub, MIT licensed.

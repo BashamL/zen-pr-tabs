@@ -1,0 +1,20 @@
+{
+  "id": "zen-pr-tabs",
+  "name": "Zen PR Tabs",
+  "description": "GitHub pull request status on Zen tabs, and the PR's preview, failing check and Sentry issues opened under it.",
+  "homepage": "https://github.com/BashamL/zen-pr-tabs",
+  "author": "BashamL",
+  "version": "0.1.0",
+  "tags": ["tabs", "github", "pull requests", "developer"],
+  "createdAt": "2026-12-03",
+  "readme": "README.md",
+  "scripts": {
+    "src/chrome/pr-tabs.uc.js": {
+      "name": "PR tabs",
+      "description": "PR status badges and PR trees. Loads src/chrome/pr-tabs.css itself.",
+      "include": ["chrome://browser/content/browser.xhtml"]
+    }
+  },
+  "supportsUnload": true,
+  "fork": ["zen"]
+}
