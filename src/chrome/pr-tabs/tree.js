@@ -45,6 +45,13 @@ class PrTree {
     this.#mark(tab, OPENED, key);
   }
 
+  unmarkOpened(tab, key) {
+    if (this.wasOpened(tab, key)) {
+      tab.removeAttribute(OPENED);
+      SessionStore.deleteCustomTabValue(tab, SESSION_KEYS[OPENED]);
+    }
+  }
+
   ownedBy(key) {
     return gBrowser.tabs.filter(t => t.getAttribute(OWNER) === key && !t.closing);
   }

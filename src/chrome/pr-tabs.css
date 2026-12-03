@@ -81,6 +81,18 @@
   }
 }
 
+/* Where Zen puts its sound or mute overlay on the icon's corner (the
+   collapsed sidebar, Essentials), the badge steps aside rather than crowd it. */
+:is(#tabbrowser-tabs[orient="vertical"]:not([expanded]) .tabbrowser-tab, .tabbrowser-tab[zen-essential]):is([soundplaying], [muted], [activemedia-blocked]):not([crashed]) {
+  & .zpr-icon {
+    mask: var(--zpr-state-icon) center / 16px no-repeat;
+  }
+
+  & .zpr-mark {
+    display: none;
+  }
+}
+
 /* Wide enough to take the open and draft icons' bottom-right circle with it;
    the merged icon's right-hand circle sits higher and needs a tighter gap. */
 .tabbrowser-tab {

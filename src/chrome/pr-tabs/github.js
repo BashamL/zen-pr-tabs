@@ -66,6 +66,7 @@ const DETAIL_FIELDS = `body comments(last: 50) { nodes { body } }
   commits(last: 1) { nodes { commit { ${checks(true)}
     deployments(last: 20) { nodes { environment createdAt latestStatus { state environmentUrl } } } } } }`;
 
+const REQUEST_TIMEOUT_MS = 20_000;
 const BATCH = 4; // PRs per request; batches run in parallel, which beats one large query
 const FAILED = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"]);
 const SENTRY_ISSUE = /https:\/\/[\w.-]*sentry\.io\/[^\s)<>"'\]]*?issues\/\d+\/?/g;
@@ -123,12 +124,31 @@ function summarizeStatus(pr) {
   };
 }
 
+const patterns = new Map();
+
 /** A case-insensitive pattern pref, falling back to its default when it doesn't parse. */
 function patternPref(name) {
-  try {
-    return new RegExp(pref(name), "i");
-  } catch {
-    return new RegExp(PREFS[name][1], "i");
+  const source = pref(name);
+  let cached = patterns.get(name);
+  if (cached?.source !== source) {
+    let pattern;
+    try {
+      pattern = new RegExp(source, "i");
+    } catch {
+      pattern = new RegExp(PREFS[name][1], "i");
+    }
+    cached = { source, pattern };
+    patterns.set(name, cached);
+  }
+  return cached.pattern;
+}
+
+/** window.gZenPrTabs of every other open browser window. */
+function* otherWindowApps() {
+  for (const win of Services.wm.getEnumerator("navigator:browser")) {
+    if (win !== window && !win.closed && win.gZenPrTabs) {
+      yield win.gZenPrTabs;
+    }
   }
 }
 
@@ -152,9 +172,20 @@ function summarizeDetails(pr) {
 }
 
 class GitHub {
-  #token = null;
+  #token = null; // a promise
+  #tokenValue = null;
   #ghPath = null;
   #warned = new Set();
+  #pausedUntil = 0;
+
+  /**
+   * The token this window got from gh, for other windows to reuse instead of
+   * running gh again. The string, never the promise: a promise from a window
+   * that has since closed never settles.
+   */
+  token() {
+    return this.#tokenValue;
+  }
 
   /** PR key -> status, or null when GitHub couldn't return that PR. Throws when nothing could be read. */
   async readStatus(prs) {
@@ -239,16 +270,22 @@ class GitHub {
   }
 
   async #graphql(query, retried = false) {
-    const token = await this.#getToken();
+    if (Date.now() < this.#pausedUntil) {
+      throw new Error("GitHub rate limit reached: waiting for it to reset");
+    }
+    const token = await this.#getToken(retried);
     const response = await fetch("https://api.github.com/graphql", {
       method: "POST",
       headers: { Authorization: `bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ query }),
+      credentials: "omit",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (response.status === 401 && !retried && !pref("token")) {
-      this.#token = null; // gh may have refreshed its login since
+      this.#token = this.#tokenValue = null; // gh may have refreshed its login since
       return this.#graphql(query, true);
     }
+    this.#notePause(response);
     const json = await response.json().catch(() => null);
     // A batch with one inaccessible PR still answers 200, with data for the rest.
     if (!response.ok || !json?.data) {
@@ -257,15 +294,37 @@ class GitHub {
     return json;
   }
 
-  async #getToken() {
+  /** Pauses reading after GitHub says the rate limit is spent, until it resets. */
+  #notePause(response) {
+    const retryAfter = Number(response.headers.get("retry-after"));
+    if ((response.status === 403 || response.status === 429) && retryAfter > 0) {
+      this.#pausedUntil = Date.now() + retryAfter * 1000;
+    } else if (response.headers.get("x-ratelimit-remaining") === "0") {
+      this.#pausedUntil = Number(response.headers.get("x-ratelimit-reset")) * 1000 || Date.now() + 60_000;
+    }
+  }
+
+  async #getToken(fresh = false) {
     const configured = pref("token");
     if (configured) {
       return configured;
     }
-    this.#token ??= this.#ghToken().catch(e => {
-      this.#token = null;
-      throw e;
-    });
+    if (!this.#token) {
+      let shared = null;
+      for (const app of fresh ? [] : otherWindowApps()) {
+        shared ??= app.github?.token?.() ?? null;
+      }
+      const token = (shared ? Promise.resolve(shared) : this.#ghToken()).then(
+        value => (this.#tokenValue = value),
+        e => {
+          if (this.#token === token) {
+            this.#token = null;
+          }
+          throw e;
+        }
+      );
+      this.#token = token;
+    }
     return this.#token;
   }
 

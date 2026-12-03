@@ -54,6 +54,13 @@ class PrTabs {
       this.#createMenu()
     );
 
+    const idle = idleService();
+    if (idle) {
+      const observer = { observe: (_subject, topic) => topic === "active" && this.#pollOnce() };
+      idle.addIdleObserver(observer, IDLE_MS / 1000);
+      this.#cleanups.push(() => idle.removeIdleObserver(observer, IDLE_MS / 1000));
+    }
+
     const poll = () => {
       this.#pollOnce();
       this.#timer = setTimeout(poll, Math.max(MIN_POLL_SECONDS, pref("pollSeconds")) * 1000);
@@ -80,6 +87,18 @@ class PrTabs {
   /** What this window last read for a PR (other windows look here before asking GitHub). */
   cached(key) {
     return this.#cache.get(key) ?? null;
+  }
+
+  /** Whether this window is reading a PR right now; other windows wait for it to share the result. */
+  reading(key) {
+    return this.#reading.has(key);
+  }
+
+  /** Another window's read: draw it here too. */
+  receive(infos) {
+    if (!this.#stopped) {
+      this.#apply(infos);
+    }
   }
 
   // ------------------------------------------------------------- events
@@ -147,7 +166,7 @@ class PrTabs {
   }
 
   /** A PR tab was loaded or switched to: freshen it, and open its tree the first time. */
-  #onSeen(tab, pr = tab.hasAttribute(ATTR.key) && parsePr(urlOf(tab))) {
+  #onSeen(tab, pr = prFromKey(tab.getAttribute(ATTR.key))) {
     if (!pr) {
       return;
     }
@@ -213,8 +232,8 @@ class PrTabs {
   /** The newest read of a PR in any window. */
   #lookup(key) {
     let best = this.#cache.get(key) ?? null;
-    for (const win of Services.wm.getEnumerator("navigator:browser")) {
-      const other = win !== window && !win.closed && win.gZenPrTabs?.cached?.(key);
+    for (const app of otherWindowApps()) {
+      const other = app.cached?.(key);
       if (other && (!best || other.at > best.at)) {
         best = other;
       }
@@ -235,7 +254,7 @@ class PrTabs {
     const interval = Math.max(MIN_POLL_SECONDS, pref("pollSeconds")) * 1000;
     const due = [];
     for (const tab of gBrowser.tabs) {
-      const pr = tab.hasAttribute(ATTR.key) && !tab.closing && parsePr(urlOf(tab));
+      const pr = !tab.closing && prFromKey(tab.getAttribute(ATTR.key));
       if (!pr) {
         continue;
       }
@@ -252,16 +271,25 @@ class PrTabs {
   }
 
   #idleMs() {
-    try {
-      return Cc["@mozilla.org/widget/useridleservice;1"].getService(Ci.nsIUserIdleService).idleTime;
-    } catch {
-      return 0;
-    }
+    return idleService()?.idleTime ?? 0;
   }
 
-  /** Reads `prs` (joining reads already in flight) and redraws every tab showing them. */
+  /**
+   * Reads `prs` and redraws every tab showing them, in every window. A PR
+   * already being read, here or in another window, isn't asked for twice:
+   * whichever window reads it shares the result.
+   */
   async #read(prs) {
-    const fresh = prs.filter(pr => !this.#reading.has(pr.key));
+    const waits = new Set();
+    const fresh = [];
+    for (const pr of prs) {
+      const own = this.#reading.get(pr.key);
+      if (own) {
+        waits.add(own);
+      } else if (!this.#readingElsewhere(pr.key)) {
+        fresh.push(pr);
+      }
+    }
     if (fresh.length) {
       const request = this.github.readStatus(fresh);
       for (const pr of fresh) {
@@ -270,13 +298,19 @@ class PrTabs {
       request
         .then(infos => {
           const at = Date.now();
+          // A PR GitHub can't show (gone, or no access) is cached too, so it isn't asked for every poll.
           for (const [key, info] of infos) {
-            if (info) {
-              this.#cache.set(key, { info, at });
-            }
+            this.#cache.set(key, { info, at });
           }
           if (!this.#stopped) {
             this.#apply(infos);
+            for (const app of otherWindowApps()) {
+              try {
+                app.receive?.(infos);
+              } catch (e) {
+                console.error(e);
+              }
+            }
           }
         })
         .catch(e => this.github.warnOnce(e))
@@ -287,8 +321,18 @@ class PrTabs {
             }
           }
         });
+      waits.add(request);
     }
-    await Promise.allSettled(prs.map(pr => this.#reading.get(pr.key)).filter(Boolean));
+    await Promise.allSettled(waits);
+  }
+
+  #readingElsewhere(key) {
+    for (const app of otherWindowApps()) {
+      if (app.reading?.(key) === true) {
+        return true;
+      }
+    }
+    return false;
   }
 
   #apply(infos) {
@@ -314,20 +358,24 @@ class PrTabs {
       return;
     }
     this.tree.markOpened(tab, pr.key);
-    await this.#openTree(tab, pr);
+    if (!(await this.#openTree(tab, pr))) {
+      this.tree.unmarkOpened(tab, pr.key); // GitHub didn't answer: try again next time
+    }
   }
 
+  /** Opens a PR's tree; false when its details couldn't be read. */
   async #openTree(tab, pr) {
     let details;
     try {
       details = await this.github.readDetails(pr);
     } catch (e) {
       this.github.warnOnce(e);
-      return;
+      return false;
     }
-    if (details && !this.#stopped && tab.isConnected && !tab.closing && parsePr(urlOf(tab))?.key === pr.key) {
+    if (details && !this.#stopped && tab.isConnected && !tab.closing && tab.getAttribute(ATTR.key) === pr.key) {
       this.tree.open(tab, pr.key, details);
     }
+    return Boolean(details);
   }
 
   // -------------------------------------------------------- context menu
@@ -355,7 +403,7 @@ class PrTabs {
       return el;
     };
     const status = item("zpr-context-status", "", async (tab, pr) => {
-      let url = this.#lookup(pr.key)?.info.actionUrl;
+      let url = this.#lookup(pr.key)?.info?.actionUrl;
       if (!url) {
         url = (await this.github.readDetails(pr).catch(e => this.github.warnOnce(e)))?.failedCheckUrl;
       }
@@ -369,7 +417,7 @@ class PrTabs {
     });
     const close = item("zpr-context-close", "Close PR Tree", (tab, pr) => this.tree.close(pr.key));
     const refresh = item("zpr-context-refresh", "Refresh PR Status", (tab, pr) => {
-      const prs = [pr, ...gBrowser.tabs.map(t => t.hasAttribute(ATTR.key) && parsePr(urlOf(t))).filter(Boolean)];
+      const prs = [pr, ...gBrowser.tabs.map(t => prFromKey(t.getAttribute(ATTR.key))).filter(Boolean)];
       this.#read(prs);
     });
     const separator = document.createXULElement("menuseparator");
@@ -407,17 +455,26 @@ class PrTabs {
 }
 
 /**
- * Whether a PR's status can wait FINAL_STALE_MS between reads: closed, or
- * merged with its deploy finished (or, half an hour on, never reported).
+ * Whether a PR's status can wait FINAL_STALE_MS between reads: closed, merged
+ * with its deploy finished (or, half an hour on, never reported), or not
+ * readable at all.
  */
 function isSettled(info) {
-  if (info.state === "closed") {
+  if (!info || info.state === "closed") {
     return true;
   }
   if (info.state !== "merged" || info.ci === "pending") {
     return false;
   }
   return info.ci !== null || Date.now() - Date.parse(info.mergedAt) > DEPLOY_WAIT_MS;
+}
+
+function idleService() {
+  try {
+    return Cc["@mozilla.org/widget/useridleservice;1"].getService(Ci.nsIUserIdleService);
+  } catch {
+    return null;
+  }
 }
 
 this.PrTabs = PrTabs;
