@@ -42,14 +42,15 @@ function undecorate(tab) {
   }
 }
 
-/** One line for the context menu: what's failing or running, or null when nothing is. */
+/** One line for the context menu: what's failing or still running (checks, or a merged PR's deploy), or null. */
 function checksLine(info) {
   const names = list => (list.length > 2 ? `${list.slice(0, 2).join(", ")} and ${list.length - 2} more` : list.join(", "));
+  const deploy = info?.phase === "deploy";
   if (info?.failing.length) {
-    return `Failing: ${names(info.failing)}`;
+    return `${deploy ? "Deploy failed" : "Failing"}: ${names(info.failing)}`;
   }
   if (info?.pending.length) {
-    return `Running: ${names(info.pending)}`;
+    return `${deploy ? "Deploying" : "Running"}: ${names(info.pending)}`;
   }
   return null;
 }

@@ -7,7 +7,8 @@
 "use strict";
 
 const STALE_MS = 15_000; // a PR you switch to or load is re-read when older than this
-const FINAL_STALE_MS = 10 * 60_000; // merged and closed PRs rarely change
+const FINAL_STALE_MS = 10 * 60_000; // closed PRs and finished deploys rarely change
+const DEPLOY_WAIT_MS = 30 * 60_000; // how long after a merge a deploy may still appear
 const IDLE_MS = 10 * 60_000; // no polling after this long without input
 const MIN_POLL_SECONDS = 15;
 
@@ -239,7 +240,7 @@ class PrTabs {
         continue;
       }
       const found = this.#lookup(pr.key);
-      const final = ["merged", "closed"].includes(found?.info.state);
+      const final = found && isSettled(found.info);
       // A little early, so a read that lands just after the last poll isn't skipped a whole round.
       if (this.#isStale(pr.key, (final ? FINAL_STALE_MS : interval) - 5000)) {
         due.push(pr);
@@ -354,9 +355,12 @@ class PrTabs {
       return el;
     };
     const status = item("zpr-context-status", "", async (tab, pr) => {
-      const details = await this.github.readDetails(pr).catch(e => this.github.warnOnce(e));
-      if (details?.failedCheckUrl) {
-        gBrowser.addTrustedTab(details.failedCheckUrl, { openerBrowser: tab.linkedBrowser });
+      let url = this.#lookup(pr.key)?.info.actionUrl;
+      if (!url) {
+        url = (await this.github.readDetails(pr).catch(e => this.github.warnOnce(e)))?.failedCheckUrl;
+      }
+      if (url) {
+        gBrowser.addTrustedTab(url, { openerBrowser: tab.linkedBrowser });
       }
     });
     const open = item("zpr-context-open", "Open PR Tree", (tab, pr) => {
@@ -388,7 +392,7 @@ class PrTabs {
       const line = checksLine(info);
       status.hidden = !line;
       status.setAttribute("label", line ?? "");
-      status.disabled = !info?.failing.length;
+      status.disabled = !(info?.actionUrl || (info?.phase === "checks" && info.failing.length));
       open.disabled = !info || !["open", "draft"].includes(info.state);
       close.disabled = !this.tree.closable(context.pr.key).length;
     };
@@ -400,6 +404,20 @@ class PrTabs {
       }
     };
   }
+}
+
+/**
+ * Whether a PR's status can wait FINAL_STALE_MS between reads: closed, or
+ * merged with its deploy finished (or, half an hour on, never reported).
+ */
+function isSettled(info) {
+  if (info.state === "closed") {
+    return true;
+  }
+  if (info.state !== "merged" || info.ci === "pending") {
+    return false;
+  }
+  return info.ci !== null || Date.now() - Date.parse(info.mergedAt) > DEPLOY_WAIT_MS;
 }
 
 this.PrTabs = PrTabs;

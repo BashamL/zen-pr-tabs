@@ -19,15 +19,23 @@ Sentry issues it links, right under it, and closing the PR tab closes them again
 On open and draft PRs, a corner mark shows the checks: a green check when they pass,
 a red cross when one fails, an amber dot while they run.
 
-Status refreshes every minute, when you switch to the tab, and as soon as a PR starts
-loading. It also works on tabs Zen has unloaded. GitHub's own favicon only changes while
+On a merged PR, the same mark shows the deploy: an amber dot while it deploys, a green
+check once it's live, a red cross if it failed. It reads the deploy statuses Vercel,
+Netlify and similar services post on the merge commit. When a deploy was cancelled
+because the next merge started a newer one, the PR counts as deployed once that newer
+deploy succeeds, since it ships both.
+
+Status refreshes every minute (for a merged PR, until its deploy finishes, then every
+ten minutes), when you switch to the tab, and as soon as a PR starts loading. It also
+works on tabs Zen has unloaded. GitHub's own favicon only changes while
 the page is open. Polling pauses while the window is hidden or you've been away for ten
 minutes, and windows share what they've read, so a second window asks GitHub for nothing
 new.
 
 Right-click a PR tab for:
 
-- the failing or running checks, by name (click to open the first failing one)
+- the failing or running checks, by name, or for a merged PR what's still deploying or
+  failed (click to open it)
 - **Open PR Tree**, to open what isn't open yet, for example once a preview is ready
 - **Close PR Tree**
 - **Refresh PR Status**
@@ -85,6 +93,7 @@ All in `about:config`:
 | --- | --- | --- |
 | `extensions.zenprtabs.autoTree` | `true` | Open a PR's tree when you open the PR |
 | `extensions.zenprtabs.previewEnvironments` | `^preview` | Which deployment environments count as previews (a regular expression, case-insensitive) |
+| `extensions.zenprtabs.deployChecks` | `vercel\|netlify\|deploy` | Which checks on a merge commit count as its deploy (a regular expression, case-insensitive) |
 | `extensions.zenprtabs.pollSeconds` | `60` | How often status refreshes (at least 15) |
 | `extensions.zenprtabs.ghPath` | | Full path to `gh`, when it isn't found on its own |
 | `extensions.zenprtabs.token` | | GitHub token, used instead of `gh` |

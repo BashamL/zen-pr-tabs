@@ -12,6 +12,7 @@ const PREFS = {
   ghPath: ["string", ""],
   autoTree: ["bool", true],
   previewEnvironments: ["string", "^preview"],
+  deployChecks: ["string", "vercel|netlify|deploy"],
   pollSeconds: ["int", 60],
 };
 
@@ -54,7 +55,13 @@ function prFromKey(key) {
 const checks = urls => `statusCheckRollup { state contexts(first: 100) { nodes { __typename
   ... on CheckRun { name status conclusion${urls ? " detailsUrl" : ""} }
   ... on StatusContext { context state${urls ? " targetUrl" : ""} } } } }`;
-const STATUS_FIELDS = `state isDraft commits(last: 1) { nodes { commit { ${checks(false)} } } }`;
+// A merged PR's merge commit carries its deploy: Vercel and others post a
+// status per project there, pending while it builds.
+const STATUS_FIELDS = `state isDraft mergedAt commits(last: 1) { nodes { commit { ${checks(false)} } } }
+  mergeCommit { oid ${checks(true)} }`;
+// The default branch since a merge, for deploys a later commit took over.
+const LATER_COMMITS = since => `defaultBranchRef { target { ... on Commit {
+  history(first: 30, since: ${JSON.stringify(since)}) { nodes { oid committedDate ${checks(false)} } } } } }`;
 const DETAIL_FIELDS = `body comments(last: 50) { nodes { body } }
   commits(last: 1) { nodes { commit { ${checks(true)}
     deployments(last: 20) { nodes { environment createdAt latestStatus { state environmentUrl } } } } } }`;
@@ -77,31 +84,57 @@ function checksOf(commit) {
   return [...byName.values()];
 }
 
+/**
+ * What the badge and menu show. For an open or draft PR, `ci` is its checks;
+ * for a merged one, its deploy (the merge commit's deploy checks), with
+ * `phase` saying which.
+ */
 function summarizeStatus(pr) {
+  const state = pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : pr.isDraft ? "draft" : "open";
+  if (state === "merged") {
+    const pattern = patternPref("deployChecks");
+    const deploys = checksOf(pr.mergeCommit).filter(c => pattern.test(c.name));
+    const failing = deploys.filter(c => c.failed);
+    const pending = deploys.filter(c => c.pending);
+    return {
+      state,
+      phase: "deploy",
+      ci: !deploys.length ? null : failing.length ? "failure" : pending.length ? "pending" : "success",
+      failing: failing.map(c => c.name),
+      pending: pending.map(c => c.name),
+      actionUrl: [...failing, ...pending].find(c => c.url?.startsWith("https://"))?.url ?? null,
+      mergedAt: pr.mergedAt,
+      mergeOid: pr.mergeCommit?.oid ?? null,
+    };
+  }
   const commit = pr.commits?.nodes?.[0]?.commit;
   const checks = checksOf(commit);
   return {
-    state: pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : pr.isDraft ? "draft" : "open",
+    state,
+    phase: "checks",
     ci:
       { SUCCESS: "success", FAILURE: "failure", ERROR: "failure", PENDING: "pending", EXPECTED: "pending" }[
         commit?.statusCheckRollup?.state
       ] ?? null,
     failing: checks.filter(c => c.failed).map(c => c.name),
     pending: checks.filter(c => c.pending).map(c => c.name),
+    actionUrl: null, // the failing check's URL comes with the details
+    mergedAt: null,
   };
 }
 
-function previewPattern() {
+/** A case-insensitive pattern pref, falling back to its default when it doesn't parse. */
+function patternPref(name) {
   try {
-    return new RegExp(pref("previewEnvironments"), "i");
+    return new RegExp(pref(name), "i");
   } catch {
-    return new RegExp(PREFS.previewEnvironments[1], "i");
+    return new RegExp(PREFS[name][1], "i");
   }
 }
 
 function summarizeDetails(pr) {
   const commit = pr.commits?.nodes?.[0]?.commit;
-  const environments = previewPattern();
+  const environments = patternPref("previewEnvironments");
   const previews = new Map();
   const deployments = [...(commit?.deployments?.nodes ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   for (const d of deployments) {
@@ -134,7 +167,54 @@ class GitHub {
     if (results.length && results.every(r => r.status === "rejected")) {
       throw results[0].reason;
     }
-    return new Map(results.flatMap(r => (r.status === "fulfilled" ? [...r.value] : [])));
+    const infos = new Map(results.flatMap(r => (r.status === "fulfilled" ? [...r.value] : [])));
+    await this.#resolveSuperseded(unique, infos).catch(e => this.warnOnce(e));
+    return infos;
+  }
+
+  /**
+   * A merge's own deploy is often cancelled because the next merge started a
+   * newer one, which then ships both. A deploy that failed on the merge commit
+   * counts as shipped when a later commit on the default branch deployed the
+   * same project, and as deploying while that later deploy runs.
+   */
+  async #resolveSuperseded(prs, infos) {
+    const byRepo = new Map();
+    for (const pr of prs) {
+      const info = infos.get(pr.key);
+      if (info?.phase === "deploy" && info.failing.length && info.mergedAt) {
+        const repo = `${pr.owner}/${pr.repo}`;
+        byRepo.set(repo, [...(byRepo.get(repo) ?? []), { pr, info }]);
+      }
+    }
+    await Promise.all(
+      [...byRepo.values()].map(async entries => {
+        const { owner, repo } = entries[0].pr;
+        const since = entries.map(e => e.info.mergedAt).sort()[0];
+        const { data } = await this.#graphql(
+          `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { ${LATER_COMMITS(since)} } }`
+        );
+        const commits = data?.repository?.defaultBranchRef?.target?.history?.nodes ?? []; // newest first
+        for (const { info } of entries) {
+          // By time, not position: GitHub can date a merge commit a few seconds before the merge itself.
+          const later = commits.filter(c => c.oid !== info.mergeOid && c.committedDate >= info.mergedAt);
+          const stillFailing = [];
+          for (const name of info.failing) {
+            const newest = later.map(c => checksOf(c).find(check => check.name === name)).find(Boolean);
+            if (!newest || newest.failed) {
+              stillFailing.push(name);
+            } else if (newest.pending) {
+              info.pending.push(name);
+            }
+          }
+          info.failing = stillFailing;
+          info.ci = stillFailing.length ? "failure" : info.pending.length ? "pending" : "success";
+          if (!stillFailing.length && !info.pending.length) {
+            info.actionUrl = null;
+          }
+        }
+      })
+    );
   }
 
   /** The previews, failing check and Sentry links a PR's tree opens. */

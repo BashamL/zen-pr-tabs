@@ -48,8 +48,8 @@
   --zpr-state-icon: url("icons/closed.svg");
 }
 
-/* Checks only matter while the PR is open. */
-.tabbrowser-tab:is([zpr-state="open"], [zpr-state="draft"])[zpr-ci]:not([busy]) {
+/* The mark is the checks on an open PR, and the deploy on a merged one. */
+.tabbrowser-tab:is([zpr-state="open"], [zpr-state="draft"], [zpr-state="merged"])[zpr-ci]:not([busy]) {
   /* A gap in the icon where the mark sits, so neither blurs into the other. */
   & .zpr-icon {
     mask:
@@ -68,6 +68,21 @@
     translate: 6px 6px; /* whole pixels: crisp at 1x too */
     background-color: var(--zpr-ci-color);
     mask: var(--zpr-ci-icon) center / 10px no-repeat;
+  }
+}
+
+/* The merged icon's right-hand circle sits higher: the mark goes a pixel
+   lower, with a smaller gap, so the circle stays whole. */
+.tabbrowser-tab[zpr-state="merged"][zpr-ci]:not([busy]) {
+  & .zpr-icon {
+    mask:
+      var(--zpr-state-icon) center / 16px no-repeat,
+      radial-gradient(circle at 14px 15px, transparent 4.5px, black 5px);
+    mask-composite: intersect;
+  }
+
+  & .zpr-mark {
+    translate: 6px 7px;
   }
 }
 

@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Zen PR Tabs",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "GitHub pull request status on Zen tabs, and the PR's preview, failing check and Sentry issues opened under it.",
   "browser_specific_settings": {
     "gecko": {
