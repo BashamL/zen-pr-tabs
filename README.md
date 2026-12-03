@@ -118,7 +118,7 @@ Layout:
 
 - `src/chrome/pr-tabs.uc.js`: the entry point, shared by the add-on and Sine
   - `pr-tabs/github.js`: PR URLs, prefs, and reading PRs through `gh` or a token
-  - `pr-tabs/badge.js`: the icon and check mark on a tab
+  - `pr-tabs/badge.js`: the icon and status badge on a tab
   - `pr-tabs/tree.js`: opening and closing a PR's related tabs
   - `pr-tabs/controller.js`: tab events, polling, the context menu
 - `src/chrome/pr-tabs.css`: all the styling
