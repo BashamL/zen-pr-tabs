@@ -57,7 +57,8 @@ const checks = urls => `statusCheckRollup { state contexts(first: 100) { nodes {
   ... on StatusContext { context state${urls ? " targetUrl" : ""} } } } }`;
 // A merged PR's merge commit carries its deploy: Vercel and others post a
 // status per project there, pending while it builds.
-const STATUS_FIELDS = `state isDraft mergedAt commits(last: 1) { nodes { commit { ${checks(false)} } } }
+const STATUS_FIELDS = `state isDraft mergedAt mergeStateStatus reviewDecision baseRefName
+  commits(last: 1) { nodes { commit { ${checks(false)} } } }
   mergeCommit { oid ${checks(true)} }`;
 // The default branch since a merge, for deploys a later commit took over.
 const LATER_COMMITS = since => `defaultBranchRef { target { ... on Commit {
@@ -114,6 +115,9 @@ function summarizeStatus(pr) {
   return {
     state,
     phase: "checks",
+    // Drafts can't merge by design; their icon already says so.
+    conflict: state === "open" && pr.mergeStateStatus === "DIRTY",
+    blockers: state === "open" ? blockersOf(pr) : [],
     ci:
       { SUCCESS: "success", FAILURE: "failure", ERROR: "failure", PENDING: "pending", EXPECTED: "pending" }[
         commit?.statusCheckRollup?.state
@@ -122,10 +126,27 @@ function summarizeStatus(pr) {
     pending: checks.filter(c => c.pending).map(c => c.name),
     actionUrl: null, // the failing check's URL comes with the details
     mergedAt: null,
+    base: pr.baseRefName,
   };
 }
 
 const patterns = new Map();
+
+/** What keeps an open PR from merging, besides its checks and conflicts, in words for the menu. */
+function blockersOf(pr) {
+  const blockers = [];
+  if (pr.reviewDecision === "REVIEW_REQUIRED") {
+    blockers.push("needs approval");
+  } else if (pr.reviewDecision === "CHANGES_REQUESTED") {
+    blockers.push("changes requested");
+  } else if (pr.mergeStateStatus === "BLOCKED") {
+    blockers.push("blocked by branch rules");
+  }
+  if (pr.mergeStateStatus === "BEHIND") {
+    blockers.push(`behind ${pr.baseRefName}`);
+  }
+  return blockers;
+}
 
 /** A case-insensitive pattern pref, falling back to its default when it doesn't parse. */
 function patternPref(name) {

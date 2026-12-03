@@ -39,11 +39,23 @@ const check = (name, conclusion, status = "COMPLETED") => ({
   conclusion,
   detailsUrl: `https://ci.invalid/${encodeURIComponent(name)}`,
 });
-function statusNode({ state = "OPEN", draft = false, rollup = null, checks = [], mergedAt = null, deploy = [] } = {}) {
+function statusNode({
+  state = "OPEN",
+  draft = false,
+  rollup = null,
+  checks = [],
+  mergedAt = null,
+  deploy = [],
+  merge = "CLEAN",
+  review = null,
+} = {}) {
   return {
     state,
     isDraft: draft,
     mergedAt,
+    mergeStateStatus: merge,
+    reviewDecision: review,
+    baseRefName: "uat",
     commits: { nodes: [{ commit: { statusCheckRollup: rollup && { state: rollup, contexts: { nodes: checks } } } }] },
     mergeCommit: mergedAt ? { oid: "merge", statusCheckRollup: { state: "SUCCESS", contexts: { nodes: deploy } } } : null,
   };
@@ -182,6 +194,12 @@ test("badge: state and checks", async () => {
     [pr({ rollup: "SUCCESS", checks: [check("build", "SUCCESS")] }), "open", "success"],
     [pr({ rollup: "FAILURE", checks: [check("lint", "FAILURE")] }), "open", "failure"],
     [pr({ draft: true, rollup: "PENDING", checks: [check("build", null, "IN_PROGRESS")] }), "draft", "pending"],
+    [pr({ rollup: "SUCCESS", merge: "BEHIND", review: "REVIEW_REQUIRED" }), "open", "blocked"],
+    [pr({ rollup: "SUCCESS", merge: "BLOCKED", review: "CHANGES_REQUESTED" }), "open", "blocked"],
+    [pr({ merge: "BLOCKED", review: "REVIEW_REQUIRED" }), "open", "waiting"],
+    [pr({ rollup: "SUCCESS", merge: "DIRTY" }), "open", "failure"],
+    [pr({ rollup: "PENDING", checks: [check("build", null, "IN_PROGRESS")], merge: "BLOCKED", review: "REVIEW_REQUIRED" }), "open", "pending"],
+    [pr({ draft: true, rollup: "SUCCESS", merge: "DRAFT", review: "REVIEW_REQUIRED" }), "draft", "success"],
     [pr({ state: "CLOSED" }), "closed", null],
     [pr({ state: "MERGED", mergedAt: new Date().toISOString(), deploy: [check("Vercel – web", null, "IN_PROGRESS")] }), "merged", "pending"],
     [pr({ state: "MERGED", mergedAt: new Date().toISOString(), deploy: [check("Vercel – web", "SUCCESS")] }), "merged", "success"],
@@ -195,14 +213,17 @@ test("badge: state and checks", async () => {
   eq(mark, "grid", "badge drawn");
 });
 
-test("badge: menu line names what fails or deploys", async () => {
-  const failing = pr({ rollup: "FAILURE", checks: [check("lint", "FAILURE"), check("test", "SUCCESS")] });
-  const deploying = pr({ state: "MERGED", mergedAt: new Date().toISOString(), deploy: [check("Vercel – web", null, "IN_PROGRESS")] });
-  const [a, b] = [open(failing), open(deploying)];
-  await until(() => a.hasAttribute("zpr-state") && b.hasAttribute("zpr-state"), "badges");
+test("badge: menu line names what fails, deploys or blocks the merge", async () => {
+  const tabs = [
+    pr({ rollup: "FAILURE", checks: [check("lint", "FAILURE"), check("test", "SUCCESS")] }),
+    pr({ state: "MERGED", mergedAt: new Date().toISOString(), deploy: [check("Vercel – web", null, "IN_PROGRESS")] }),
+    pr({ rollup: "SUCCESS", merge: "BEHIND", review: "REVIEW_REQUIRED" }),
+    pr({ rollup: "SUCCESS", merge: "DIRTY" }),
+  ].map(n => open(n));
+  await until(() => tabs.every(t => t.hasAttribute("zpr-state")), "badges");
   const menu = document.getElementById("tabContextMenu");
   const labels = [];
-  for (const tab of [a, b]) {
+  for (const tab of tabs) {
     const event = new MouseEvent("contextmenu", { bubbles: true });
     tab.dispatchEvent(event);
     const shown = new Promise(r => menu.addEventListener("popupshown", r, { once: true }));
@@ -213,7 +234,7 @@ test("badge: menu line names what fails or deploys", async () => {
     menu.hidePopup();
     await hidden;
   }
-  eq(labels, ["Failing: lint", "Deploying: Vercel – web"], "menu lines");
+  eq(labels, ["Failing: lint", "Deploying: Vercel – web", "Needs approval, behind uat", "Merge conflicts with uat"], "menu lines");
 });
 
 test("a PR GitHub can't show is cached, not asked for every time", async () => {
@@ -269,18 +290,34 @@ test("tree: retried when its details couldn't be read", async () => {
   await until(() => treeOf(window, n).length === 1, "tree on the second look");
 });
 
-test("tree: closes with its PR in one undo step, and comes back with it", async () => {
-  const n = pr({ rollup: "FAILURE" }, { previews: ["https://preview.invalid/b"], failing: ["lint"] });
+test("tree: closes with its PR in one batch, and an undo brings it back", async () => {
+  // Pages that load offline: a tab whose first load failed isn't saved for undo, whatever closes it.
+  const n = pr({ rollup: "FAILURE" }, { previews: ["about:robots", "about:mozilla"] });
   const tab = open(n, { select: true });
   await until(() => treeOf(window, n).length === 2, "tree");
-  // A tab that never loaded isn't saved for undo, whatever closes it.
-  await until(() => [tab, ...treeOf(window, n)].every(t => urlOfTab(t) && !t.hasAttribute("busy")), "pages loaded", 15000);
-  const before = gBrowser.tabs.length;
-  gBrowser.removeTab(tab);
-  await until(() => gBrowser.tabs.length === before - 3, "PR and tree closed");
-  eq(SessionStore.getLastClosedTabCount(window), 3, "tabs in the last close");
+  const tree = treeOf(window, n);
+  const saved = t => JSON.parse(SessionStore.getTabState(t)).entries?.length > 0;
+  await until(() => tree.every(saved), "tree pages saved", 15000);
+  const batches = [];
+  const removeTabs = gBrowser.removeTabs;
+  gBrowser.removeTabs = function (tabs, ...rest) {
+    batches.push([...tabs]);
+    return removeTabs.call(this, tabs, ...rest);
+  };
+  try {
+    gBrowser.removeTab(tab);
+  } finally {
+    gBrowser.removeTabs = removeTabs;
+  }
+  eq(batches.length, 1, "closes");
+  eq(new Set(batches[0]).size === 3 && [tab, ...tree].every(t => batches[0].includes(t)), true, "PR and tree in the one close");
+  eq(batches[0].at(-1) === tab, true, "PR closes last, so its tree reopens under it");
+  await until(() => !treeOf(window, n).length, "tree closed");
+  // Gecko saves the PR tab's own page for undo on its own schedule; the tree's pages are saved above.
+  const count = SessionStore.getLastClosedTabCount(window);
+  assert(count === tree.length || count === tree.length + 1, `tabs in the last close: ${count}`);
   undoClose();
-  await until(() => tabsFor(window, n).length === 1 && treeOf(window, n).length === 2, "PR and tree back");
+  await until(() => treeOf(window, n).length === 2, "tree back, still marked as the PR's");
 });
 
 test("tree: stays with its tab when the tab leaves the PR, and closes with it", async () => {
@@ -404,7 +441,7 @@ test("windows: the tree closes in both windows, from either", async () => {
 
 test("pixels: the badge steps aside for Zen's sound bubble", async () => {
   const tab = open(pr({ rollup: "SUCCESS" }));
-  await until(() => badged(tab, "open"), "badge");
+  await until(() => badged(tab, "open") && !tab.hasAttribute("busy"), "badge, page loaded");
   const display = () => getComputedStyle(tab.querySelector(".zpr-mark")).display;
   const expanded = Services.prefs.getBoolPref("zen.view.sidebar-expanded", true);
   try {

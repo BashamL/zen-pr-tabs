@@ -213,7 +213,7 @@ class PrTabs {
     this.tree.restore(tab);
     const key = mirror.getAttribute(ATTR.key);
     if (key) {
-      paint(tab, key, { state: mirror.getAttribute(ATTR.state), ci: mirror.getAttribute(ATTR.ci) });
+      paint(tab, key, { state: mirror.getAttribute(ATTR.state), badge: mirror.getAttribute(ATTR.ci) });
     }
   }
 
@@ -480,7 +480,7 @@ class PrTabs {
         return;
       }
       const info = this.#lookup(context.pr.key)?.info;
-      const line = checksLine(info);
+      const line = statusLine(info);
       status.hidden = !line;
       status.setAttribute("label", line ?? "");
       status.disabled = !(info?.actionUrl || (info?.phase === "checks" && info.failing.length));

@@ -16,10 +16,20 @@ Sentry issues it links, right under it, and closing the PR tab closes them again
 | Purple | Merged |
 | Red | Closed |
 
-On open and draft PRs, a badge in the corner shows the checks: green with a check when
-they pass, red with a cross when one fails, amber while they run. Where Zen draws its
-sound or mute bubble on the icon (the collapsed sidebar and Essentials), the badge steps
-aside until the sound stops.
+On an open PR, a badge in the corner says whether it can merge:
+
+| Badge | Means |
+| --- | --- |
+| Green with a check | Checks pass and nothing blocks the merge |
+| Black with a check (white in dark mode) | Checks pass, but the PR needs an approval, has changes requested, is behind its base branch or is held by branch rules |
+| Black with a dot (white in dark mode) | No checks, and one of the above blocks the merge |
+| Amber, pulsing | Checks are running |
+| Red with a cross | A check failed, or the PR has merge conflicts |
+
+Right-click the tab to see which: "Failing: lint", "Needs approval, behind uat" or
+"Merge conflicts with main". Drafts can't merge by design, so their badge shows only the
+checks. Where Zen draws its sound or mute bubble on the icon (the collapsed sidebar and
+Essentials), the badge steps aside until the sound stops.
 
 On a merged PR, the same badge shows the deploy: amber while it deploys, green once it's
 live, red if it failed. It reads the deploy statuses Vercel,
@@ -42,8 +52,8 @@ again. If you hit GitHub's rate limit, reading pauses until the limit resets.
 
 Right-click a PR tab for:
 
-- the failing or running checks, by name, or for a merged PR what's still deploying or
-  failed (click to open it)
+- the failing or running checks by name, what blocks the merge, or for a merged PR
+  what's still deploying or failed (click a failing check or deploy to open it)
 - **Open PR Tree**, to open what isn't open yet, for example once a preview is ready
 - **Close PR Tree**
 - **Refresh PR Status**

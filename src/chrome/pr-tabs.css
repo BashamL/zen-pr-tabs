@@ -1,5 +1,5 @@
 /* Zen PR Tabs: the PR icon replaces the favicon, coloured by state, with a
- * check mark in the corner. Colours are GitHub's, its light and dark ones. */
+ * status badge in the corner. Colours are GitHub's, its light and dark ones. */
 
 .tabbrowser-tab {
   --zpr-green: light-dark(#1a7f37, #3fb950);
@@ -7,6 +7,7 @@
   --zpr-purple: light-dark(#8250df, #a371f7);
   --zpr-red: light-dark(#cf222e, #f85149);
   --zpr-amber: light-dark(#9a6700, #d29922);
+  --zpr-ink: light-dark(#1f2328, #f0f6fc);
 }
 
 .zpr-icon,
@@ -75,7 +76,7 @@
       width: 7px;
       height: 7px;
       place-self: center;
-      background-color: white;
+      background-color: var(--zpr-glyph-color, white);
       mask: var(--zpr-ci-glyph) center / 7px no-repeat;
     }
   }
@@ -109,6 +110,19 @@
 .tabbrowser-tab[zpr-ci="failure"] {
   --zpr-ci-color: var(--zpr-red);
   --zpr-ci-glyph: url("icons/badge-x.svg");
+}
+/* Checks pass (or there are none) but a review or an out-of-date branch still
+   blocks the merge, so green always means it can merge. Ink, not grey: grey
+   vanishes on Zen's tinted, translucent sidebars. */
+.tabbrowser-tab:is([zpr-ci="blocked"], [zpr-ci="waiting"]) {
+  --zpr-ci-color: var(--zpr-ink);
+  --zpr-glyph-color: light-dark(white, #1f2328);
+}
+.tabbrowser-tab[zpr-ci="blocked"] {
+  --zpr-ci-glyph: url("icons/badge-check.svg");
+}
+.tabbrowser-tab[zpr-ci="waiting"] {
+  --zpr-ci-glyph: radial-gradient(circle, black 1.3px, transparent 1.7px);
 }
 .tabbrowser-tab[zpr-ci="pending"] {
   --zpr-ci-color: var(--zpr-amber);
