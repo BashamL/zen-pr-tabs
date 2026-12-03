@@ -18,27 +18,56 @@ function setOrRemove(el, name, value) {
   }
 }
 
-/** Marks `tab` as showing PR `key`; `info` null keeps the favicon until the PR is read. */
+/**
+ * The same tab in Zen's other windows. Zen keeps a copy of every tab in every
+ * window, sharing the tab's id; only the window you last looked at it in holds
+ * the page, the others a blank placeholder that never sees the PR load.
+ */
+function mirrorsOf(tab) {
+  if (!tab.id) {
+    return [];
+  }
+  const mirrors = [];
+  for (const win of Services.wm.getEnumerator("navigator:browser")) {
+    // ownerDocument, not ownerGlobal: recent Gecko dropped ownerGlobal.
+    const other = win.document !== tab.ownerDocument && !win.closed && win.document.getElementById(tab.id);
+    if (other && other !== tab && other.localName === "tab" && !other.closing) {
+      mirrors.push(other);
+    }
+  }
+  return mirrors;
+}
+
+/** Marks `tab` and its copies in other windows as showing PR `key`; `info` null keeps the favicon until the PR is read. */
 function decorate(tab, key, info) {
+  for (const t of [tab, ...mirrorsOf(tab)]) {
+    paint(t, key, info);
+  }
+}
+
+function paint(tab, key, info) {
   setOrRemove(tab, ATTR.key, key);
   setOrRemove(tab, ATTR.state, info?.state ?? null);
   setOrRemove(tab, ATTR.ci, info?.ci ?? null);
   const stack = tab.querySelector(".tab-icon-stack");
   if (stack && !stack.querySelector(":scope > .zpr-icon")) {
     for (const name of ["zpr-icon", "zpr-mark"]) {
-      const el = document.createElementNS(XHTML, "span");
+      const el = tab.ownerDocument.createElementNS(XHTML, "span");
       el.className = name;
       stack.append(el);
     }
   }
 }
 
-function undecorate(tab) {
-  for (const name of Object.values(ATTR)) {
-    tab.removeAttribute(name);
-  }
-  for (const el of tab.querySelectorAll(".zpr-icon, .zpr-mark")) {
-    el.remove();
+/** `mirrors` false for stop(), where every window clears its own tabs. */
+function undecorate(tab, { mirrors = true } = {}) {
+  for (const t of mirrors ? [tab, ...mirrorsOf(tab)] : [tab]) {
+    for (const name of Object.values(ATTR)) {
+      t.removeAttribute(name);
+    }
+    for (const el of t.querySelectorAll(".zpr-icon, .zpr-mark")) {
+      el.remove();
+    }
   }
 }
 

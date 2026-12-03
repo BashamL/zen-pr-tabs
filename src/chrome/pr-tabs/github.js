@@ -67,6 +67,7 @@ const DETAIL_FIELDS = `body comments(last: 50) { nodes { body } }
     deployments(last: 20) { nodes { environment createdAt latestStatus { state environmentUrl } } } } } }`;
 
 const REQUEST_TIMEOUT_MS = 20_000;
+const GH_TIMEOUT_MS = 30_000; // long enough to answer a keychain prompt
 const BATCH = 4; // PRs per request; batches run in parallel, which beats one large query
 const FAILED = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"]);
 const SENTRY_ISSUE = /https:\/\/[\w.-]*sentry\.io\/[^\s)<>"'\]]*?issues\/\d+\/?/g;
@@ -343,9 +344,17 @@ class GitHub {
       }
       return text;
     };
-    const [stdout, stderr] = await Promise.all([readAll(proc.stdout), readAll(proc.stderr)]);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      proc.kill();
+    }, GH_TIMEOUT_MS);
+    const [stdout, stderr] = await Promise.all([readAll(proc.stdout), readAll(proc.stderr)]).finally(() => clearTimeout(timer));
     const { exitCode } = await proc.wait();
     const token = stdout.trim();
+    if (timedOut) {
+      throw new Error(`gh auth token didn't answer within ${GH_TIMEOUT_MS / 1000} s`);
+    }
     if (exitCode !== 0 || !token) {
       throw new Error(`gh auth token failed: ${stderr.trim() || `exit ${exitCode}`}`);
     }

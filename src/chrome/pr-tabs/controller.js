@@ -37,7 +37,7 @@ class PrTabs {
     }
 
     gBrowser.addTabsProgressListener(this);
-    const events = ["TabClose", "TabSelect", "SSTabRestoring"];
+    const events = ["TabOpen", "TabClose", "TabSelect", "SSTabRestoring"];
     for (const type of events) {
       window.addEventListener(type, this);
     }
@@ -80,7 +80,7 @@ class PrTabs {
     }
     this.#cleanups = [];
     for (const tab of gBrowser.tabs) {
-      undecorate(tab);
+      undecorate(tab, { mirrors: false });
     }
   }
 
@@ -134,6 +134,10 @@ class PrTabs {
   handleEvent(event) {
     const tab = event.target;
     switch (event.type) {
+      case "TabOpen":
+        // Zen gives a copy of a tab from another window its id only after this event.
+        setTimeout(() => this.#adoptMirror(tab), 0);
+        break;
       case "TabClose":
         this.#onClose(tab);
         break;
@@ -153,6 +157,10 @@ class PrTabs {
   }
 
   #onUrl(tab, url) {
+    // Zen moving the page to another window leaves this copy blank: not a navigation.
+    if (url === "about:blank" && mirrorsOf(tab).some(pageUrl)) {
+      return;
+    }
     const pr = parsePr(url);
     if (!pr) {
       if (tab.hasAttribute(ATTR.key)) {
@@ -178,35 +186,69 @@ class PrTabs {
   }
 
   #onClose(tab) {
-    const key = tab.getAttribute(ATTR.key);
-    if (!key || this.#stillShown(key, tab)) {
+    const keys = this.#treeKeysOf(tab).filter(key => !this.#stillHeld(key, tab));
+    if (!keys.length) {
       return;
     }
     // Closes left by other close paths (a removeTabs batch, another add-on):
     // after the current close finishes, so it never nests inside it.
     setTimeout(() => {
-      if (!this.#stopped && !this.#stillShown(key)) {
-        this.tree.close(key);
+      for (const key of keys) {
+        if (!this.#stopped && !this.#stillHeld(key)) {
+          this.tree.close(key);
+        }
       }
     }, 0);
   }
 
-  #stillShown(key, except = null) {
-    return gBrowser.tabs.some(t => t !== except && !t.closing && t.getAttribute(ATTR.key) === key);
+  /** A copy Zen just made of a tab in another window takes that tab's PR and tree marks. */
+  #adoptMirror(tab) {
+    if (this.#stopped || tab.closing || !tab.isConnected) {
+      return;
+    }
+    const mirror = mirrorsOf(tab).find(m => m.hasAttribute(ATTR.key) || m.hasAttribute(OWNER) || m.hasAttribute(OPENED));
+    if (!mirror) {
+      return;
+    }
+    this.tree.restore(tab);
+    const key = mirror.getAttribute(ATTR.key);
+    if (key) {
+      paint(tab, key, { state: mirror.getAttribute(ATTR.state), ci: mirror.getAttribute(ATTR.ci) });
+    }
+  }
+
+  /** The PRs whose trees go with `tab`: the one it shows, and every one whose tree it opened. */
+  #treeKeysOf(tab) {
+    return [...new Set([tab.getAttribute(ATTR.key), ...this.tree.openedKeys(tab)].filter(Boolean))];
+  }
+
+  /** Whether a tab other than `except` still shows PR `key` or opened its tree. */
+  #stillHeld(key, except = null) {
+    return gBrowser.tabs.some(
+      t => t !== except && !t.closing && (t.getAttribute(ATTR.key) === key || this.tree.wasOpened(t, key))
+    );
+  }
+
+  /** The tabs closing `tab` should take with it. */
+  #treeClosingWith(tab) {
+    return this.#treeKeysOf(tab)
+      .filter(key => !this.#stillHeld(key, tab))
+      .flatMap(key => this.tree.closable(key))
+      .filter(t => t !== tab);
   }
 
   /**
-   * Closing a PR tab by hand (close button, middle click, the close shortcut)
-   * also closes its tree in the same step, flagged as one multi-tab close so
-   * a single "Reopen Closed Tab" brings the PR and its tree back together.
+   * Closing a tab by hand (close button, middle click, the close shortcut)
+   * also closes the trees it holds in the same step, flagged as one multi-tab
+   * close so a single "Reopen Closed Tab" brings the PR and its tree back
+   * together.
    */
   #wrapRemoveTab() {
     const ownProperty = Object.hasOwn(gBrowser, "removeTab");
     const original = gBrowser.removeTab;
     const self = this;
     const wrapped = function (tab, options = {}) {
-      const key = !options.inMultiselection && !self.#stopped && tab?.getAttribute?.(ATTR.key);
-      const tree = key && !self.#stillShown(key, tab) ? self.tree.closable(key).filter(t => t !== tab) : [];
+      const tree = options.inMultiselection || self.#stopped || !tab?.getAttribute ? [] : self.#treeClosingWith(tab);
       if (!tree.length) {
         return original.call(this, tab, options);
       }
@@ -387,7 +429,8 @@ class PrTabs {
     }
     const contextPr = () => {
       const tab = TabContextMenu.contextTab;
-      const pr = tab && parsePr(urlOf(tab));
+      // The mark first: a tab still loading its first page has no address yet.
+      const pr = tab && (prFromKey(tab.getAttribute(ATTR.key)) ?? parsePr(urlOf(tab)));
       return pr ? { tab, pr } : null;
     };
     const item = (id, label, run) => {

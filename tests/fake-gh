@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stands in for `gh auth token` in tests: prints a token and counts calls.
+echo call >> "${ZPR_FAKE_GH_LOG:-/tmp/zpr-fake-gh-calls}"
+echo fake-token

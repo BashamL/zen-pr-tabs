@@ -62,10 +62,15 @@ With [Zen Tree Tabs](https://github.com/Ludonope/zen-tree-tabs) installed, they 
 under the PR. Without it, they sit right after it. If GitHub doesn't answer while the
 tree loads, it tries again the next time you switch to the PR.
 
-Closing the last tab showing that PR closes them too, as one close: a single
-**Reopen Closed Tab** brings the PR and its tree back together. A pinned tab is never
+A tree belongs to the tab that opened it. Closing that tab closes the tree too, as one
+close: a single **Reopen Closed Tab** brings the PR and its tree back together. If the
+tab moves on to another page or another PR, the tree stays open and still closes with
+the tab. While another tab shows the same PR, the tree stays. A pinned tab is never
 closed. PRs that were already open when you install the add-on don't open trees on their
 own; use **Open PR Tree** for those.
+
+Zen keeps a copy of each tab in every window. The badge and the tree's links show on
+every copy, and closing the PR in any window closes its tree in all of them.
 
 ## Install
 
@@ -88,7 +93,9 @@ turned on.
 The add-on uses your [GitHub CLI](https://cli.github.com) login, so it sees what
 `gh auth login` sees, private repositories included. It asks `gh auth token` for the
 token once, keeps it in memory (new windows reuse it), and calls GitHub's API directly.
-When GitHub rejects the token, it asks `gh` again, in case you've logged in since. It
+When GitHub rejects the token, it asks `gh` again, in case you've logged in since. If
+`gh` doesn't answer within 30 seconds (it can wait on a keychain prompt), the next read
+tries again. It
 looks for `gh` on your `PATH`, then in `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`
 and `/snap/bin`, since Zen started from the Dock or Finder doesn't get your shell's
 `PATH`.
@@ -121,7 +128,16 @@ ZTT_SRC=~/zen-tree-tabs/src tools/dev.sh   # the same, with Zen Tree Tabs alongs
 tools/marionette.py evalf tools/reload.js  # reload the script and stylesheet in every window
 tools/marionette.py eval 'return gBrowser.tabs.length'
 tools/build.sh                # dist/zen-pr-tabs-<version>.xpi
+tools/test.sh                 # the tests, in their own throwaway Zen
+tools/test.sh tree            # only the tests whose name contains "tree"
 ```
+
+`tools/test.sh` starts a separate Zen on Marionette port 2831, runs `tests/run.js` and
+quits. GitHub is a stub answering from fixtures in that file, and `gh` is
+`tests/fake-gh`, so the tests need no login and give the same result every run. They
+cover the badge, the menu, reading (caching, timeouts, rate limits, the shared `gh`
+token), the PR tree, Zen's synced windows, the sound bubble and `stop()`. Set `ZTT_SRC`
+to run them with Zen Tree Tabs loaded too.
 
 `dev.sh` finds Zen as `zen-browser` on Linux or in `/Applications` on macOS; set
 `ZEN_BIN` otherwise. Polling skips a window that's hidden, which includes the dev window
@@ -137,6 +153,7 @@ Layout:
   - `pr-tabs/controller.js`: tab events, polling, the context menu
 - `src/chrome/pr-tabs.css`: all the styling
 - `src/experiment/parent.js`: the add-on loader
+- `tests/run.js`: the tests, with the GitHub stub
 
 ## Credits
 
