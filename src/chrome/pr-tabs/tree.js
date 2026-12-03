@@ -49,9 +49,9 @@ class PrTree {
     return gBrowser.tabs.filter(t => t.getAttribute(OWNER) === key && !t.closing);
   }
 
-  /** Opens what isn't open yet; returns how many tabs it opened. */
-  open(prTab, key, info) {
-    const urls = [...info.previews, info.failedCheckUrl, ...info.sentry].filter(Boolean);
+  /** Opens what isn't open yet from `details` (see GitHub.readDetails); returns how many tabs it opened. */
+  open(prTab, key, details) {
+    const urls = [...details.previews, details.failedCheckUrl, ...details.sentry].filter(Boolean);
     const alreadyOpen = new Set(gBrowser.tabs.map(urlOf));
     let after = this.ownedBy(key).at(-1) ?? prTab;
     let count = 0;
@@ -71,8 +71,13 @@ class PrTree {
     return count;
   }
 
+  /** The tabs closing PR `key`'s last tab should take with it. */
+  closable(key) {
+    return this.ownedBy(key).filter(t => !t.pinned && t.isConnected);
+  }
+
   close(key) {
-    const tabs = this.ownedBy(key).filter(t => !t.pinned);
+    const tabs = this.closable(key);
     if (tabs.length) {
       gBrowser.removeTabs(tabs, { animate: false });
     }

@@ -1,5 +1,13 @@
 /* Zen PR Tabs: the PR icon replaces the favicon, coloured by state, with a
- * check mark in the corner. Colours follow GitHub's. */
+ * check mark in the corner. Colours are GitHub's, its light and dark ones. */
+
+.tabbrowser-tab {
+  --zpr-green: light-dark(#1a7f37, #3fb950);
+  --zpr-grey: light-dark(#59636e, #8b949e);
+  --zpr-purple: light-dark(#8250df, #a371f7);
+  --zpr-red: light-dark(#cf222e, #f85149);
+  --zpr-amber: light-dark(#9a6700, #d29922);
+}
 
 .zpr-icon,
 .zpr-mark {
@@ -24,30 +32,29 @@
 }
 
 .tabbrowser-tab[zpr-state="open"] {
-  --zpr-state-color: #3fb950;
+  --zpr-state-color: var(--zpr-green);
   --zpr-state-icon: url("icons/open.svg");
 }
 .tabbrowser-tab[zpr-state="draft"] {
-  --zpr-state-color: #8b949e;
+  --zpr-state-color: var(--zpr-grey);
   --zpr-state-icon: url("icons/draft.svg");
 }
 .tabbrowser-tab[zpr-state="merged"] {
-  --zpr-state-color: #a371f7;
+  --zpr-state-color: var(--zpr-purple);
   --zpr-state-icon: url("icons/merged.svg");
 }
 .tabbrowser-tab[zpr-state="closed"] {
-  --zpr-state-color: #f85149;
+  --zpr-state-color: var(--zpr-red);
   --zpr-state-icon: url("icons/closed.svg");
 }
 
 /* Checks only matter while the PR is open. */
-.tabbrowser-tab[zpr-state="open"][zpr-ci]:not([busy]),
-.tabbrowser-tab[zpr-state="draft"][zpr-ci]:not([busy]) {
+.tabbrowser-tab:is([zpr-state="open"], [zpr-state="draft"])[zpr-ci]:not([busy]) {
   /* A gap in the icon where the mark sits, so neither blurs into the other. */
   & .zpr-icon {
     mask:
       var(--zpr-state-icon) center / 16px no-repeat,
-      radial-gradient(circle at 14px 13px, transparent 5.5px, black 6px);
+      radial-gradient(circle at 14px 14px, transparent 5.3px, black 5.8px);
     mask-composite: intersect;
   }
 
@@ -58,23 +65,22 @@
     /* Centred on the icon, then moved onto its bottom-right corner: the
        stack can be wider than the 16px icon. */
     place-self: center;
-    translate: 6px 5px;
+    translate: 6px 6px; /* whole pixels: crisp at 1x too */
     background-color: var(--zpr-ci-color);
     mask: var(--zpr-ci-icon) center / 10px no-repeat;
-    filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.7));
   }
 }
 
 .tabbrowser-tab[zpr-ci="success"] {
-  --zpr-ci-color: #3fb950;
+  --zpr-ci-color: var(--zpr-green);
   --zpr-ci-icon: url("icons/check.svg");
 }
 .tabbrowser-tab[zpr-ci="failure"] {
-  --zpr-ci-color: #f85149;
+  --zpr-ci-color: var(--zpr-red);
   --zpr-ci-icon: url("icons/x.svg");
 }
 .tabbrowser-tab[zpr-ci="pending"] {
-  --zpr-ci-color: #d29922;
+  --zpr-ci-color: var(--zpr-amber);
   --zpr-ci-icon: radial-gradient(circle, black 2.8px, transparent 3.3px);
 
   & .zpr-mark {

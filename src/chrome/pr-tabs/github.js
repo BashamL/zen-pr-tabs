@@ -1,5 +1,9 @@
-/* PR URLs, prefs, and reading pull requests from GitHub's GraphQL API, either
- * through the gh CLI (its own login) or with a token from the prefs. */
+/* PR URLs, prefs, and reading pull requests from GitHub's GraphQL API.
+ *
+ * Polling only asks for what the badge and menu show. The PR body, comments
+ * and deployments, which can be hundreds of kilobytes, are read once, when a
+ * PR's tree opens. Requests go straight to api.github.com with a token from
+ * the prefs or, by default, the one `gh auth token` prints. */
 "use strict";
 
 const PREF_ROOT = "extensions.zenprtabs.";
@@ -41,111 +45,155 @@ function parsePr(url) {
   };
 }
 
-const PR_FIELDS = `
-  state isDraft
-  body
-  comments(last: 50) { nodes { body } }
-  commits(last: 1) { nodes { commit {
-    statusCheckRollup { state contexts(first: 100) { nodes { __typename
-      ... on CheckRun { name status conclusion detailsUrl }
-      ... on StatusContext { context state targetUrl } } } }
-    deployments(last: 20) { nodes { environment createdAt latestStatus { state environmentUrl } } }
-  } } }`;
+/** The pull request a key (owner/repo#number) names. */
+function prFromKey(key) {
+  const [, owner, repo, number] = /^([^/]+)\/([^#]+)#(\d+)$/.exec(key) ?? [];
+  return owner ? parsePr(`https://github.com/${owner}/${repo}/pull/${number}`) : null;
+}
 
+const checks = urls => `statusCheckRollup { state contexts(first: 100) { nodes { __typename
+  ... on CheckRun { name status conclusion${urls ? " detailsUrl" : ""} }
+  ... on StatusContext { context state${urls ? " targetUrl" : ""} } } } }`;
+const STATUS_FIELDS = `state isDraft commits(last: 1) { nodes { commit { ${checks(false)} } } }`;
+const DETAIL_FIELDS = `body comments(last: 50) { nodes { body } }
+  commits(last: 1) { nodes { commit { ${checks(true)}
+    deployments(last: 20) { nodes { environment createdAt latestStatus { state environmentUrl } } } } } }`;
+
+const BATCH = 4; // PRs per request; batches run in parallel, which beats one large query
+const FAILED = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"]);
 const SENTRY_ISSUE = /https:\/\/[\w.-]*sentry\.io\/[^\s)<>"'\]]*?issues\/\d+\/?/g;
 const MAX_SENTRY = 3;
-const FAILED_CHECK = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"]);
 
-/** What the tabs need to know about one PR. */
-function summarize(pr) {
-  const commit = pr.commits?.nodes?.[0]?.commit;
-  const rollup = commit?.statusCheckRollup;
-  const checks = (rollup?.contexts?.nodes ?? []).map(c =>
-    c.__typename === "CheckRun"
-      ? { name: c.name, url: c.detailsUrl, failed: FAILED_CHECK.has(c.conclusion), pending: c.status !== "COMPLETED" }
-      : { name: c.context, url: c.targetUrl, failed: FAILED_CHECK.has(c.state), pending: ["PENDING", "EXPECTED"].includes(c.state) }
-  );
-  const ci =
-    { SUCCESS: "success", FAILURE: "failure", ERROR: "failure", PENDING: "pending", EXPECTED: "pending" }[rollup?.state] ?? null;
-
-  let environments;
-  try {
-    environments = new RegExp(pref("previewEnvironments"), "i");
-  } catch {
-    environments = new RegExp(PREFS.previewEnvironments[1], "i");
+/** Checks by name; a check that ran more than once keeps its latest run. */
+function checksOf(commit) {
+  const byName = new Map();
+  for (const c of commit?.statusCheckRollup?.contexts?.nodes ?? []) {
+    const check =
+      c.__typename === "CheckRun"
+        ? { name: c.name, url: c.detailsUrl, failed: FAILED.has(c.conclusion), pending: c.status !== "COMPLETED" }
+        : { name: c.context, url: c.targetUrl, failed: FAILED.has(c.state), pending: ["PENDING", "EXPECTED"].includes(c.state) };
+    byName.set(check.name, check);
   }
+  return [...byName.values()];
+}
+
+function summarizeStatus(pr) {
+  const commit = pr.commits?.nodes?.[0]?.commit;
+  const checks = checksOf(commit);
+  return {
+    state: pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : pr.isDraft ? "draft" : "open",
+    ci:
+      { SUCCESS: "success", FAILURE: "failure", ERROR: "failure", PENDING: "pending", EXPECTED: "pending" }[
+        commit?.statusCheckRollup?.state
+      ] ?? null,
+    failing: checks.filter(c => c.failed).map(c => c.name),
+    pending: checks.filter(c => c.pending).map(c => c.name),
+  };
+}
+
+function previewPattern() {
+  try {
+    return new RegExp(pref("previewEnvironments"), "i");
+  } catch {
+    return new RegExp(PREFS.previewEnvironments[1], "i");
+  }
+}
+
+function summarizeDetails(pr) {
+  const commit = pr.commits?.nodes?.[0]?.commit;
+  const environments = previewPattern();
   const previews = new Map();
   const deployments = [...(commit?.deployments?.nodes ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   for (const d of deployments) {
     const url = d.latestStatus?.environmentUrl;
-    if (url && environments.test(d.environment) && !previews.has(d.environment) && !FAILED_CHECK.has(d.latestStatus.state)) {
+    if (url && environments.test(d.environment) && !previews.has(d.environment) && !FAILED.has(d.latestStatus.state)) {
       previews.set(d.environment, url);
     }
   }
-
   const text = [pr.body ?? "", ...(pr.comments?.nodes ?? []).map(c => c.body ?? "")].join("\n");
-  const sentry = [...new Set(text.match(SENTRY_ISSUE) ?? [])].slice(0, MAX_SENTRY);
-
   return {
-    state: pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : pr.isDraft ? "draft" : "open",
-    ci,
-    failing: checks.filter(c => c.failed).map(c => c.name),
-    pending: checks.filter(c => c.pending).map(c => c.name),
-    failedCheckUrl: checks.find(c => c.failed && c.url?.startsWith("https://"))?.url ?? null,
     previews: [...previews.values()],
-    sentry,
+    failedCheckUrl: checksOf(commit).find(c => c.failed && c.url?.startsWith("https://"))?.url ?? null,
+    sentry: [...new Set(text.match(SENTRY_ISSUE) ?? [])].slice(0, MAX_SENTRY),
   };
 }
 
 class GitHub {
+  #token = null;
   #ghPath = null;
   #warned = new Set();
 
-  /** PR key -> summary, or null when GitHub couldn't return that PR. Throws when nothing could be read. */
-  async read(prs) {
+  /** PR key -> status, or null when GitHub couldn't return that PR. Throws when nothing could be read. */
+  async readStatus(prs) {
     const unique = [...new Map(prs.map(pr => [pr.key, pr])).values()];
-    if (!unique.length) {
-      return new Map();
+    const batches = [];
+    for (let i = 0; i < unique.length; i += BATCH) {
+      batches.push(unique.slice(i, i + BATCH));
     }
-    const query = `query {${unique
+    const results = await Promise.allSettled(batches.map(batch => this.#read(batch, STATUS_FIELDS, summarizeStatus)));
+    if (results.length && results.every(r => r.status === "rejected")) {
+      throw results[0].reason;
+    }
+    return new Map(results.flatMap(r => (r.status === "fulfilled" ? [...r.value] : [])));
+  }
+
+  /** The previews, failing check and Sentry links a PR's tree opens. */
+  async readDetails(pr) {
+    return (await this.#read([pr], DETAIL_FIELDS, summarizeDetails)).get(pr.key) ?? null;
+  }
+
+  async #read(prs, fields, summarize) {
+    const query = `query {${prs
       .map(
         (pr, i) =>
-          `p${i}: repository(owner: ${JSON.stringify(pr.owner)}, name: ${JSON.stringify(pr.repo)}) { pullRequest(number: ${pr.number}) {${PR_FIELDS}} }`
+          `p${i}: repository(owner: ${JSON.stringify(pr.owner)}, name: ${JSON.stringify(pr.repo)}) { pullRequest(number: ${pr.number}) { ${fields} } }`
       )
       .join("\n")}}`;
     const { data } = await this.#graphql(query);
-    const result = new Map();
-    unique.forEach((pr, i) => {
-      const node = data?.[`p${i}`]?.pullRequest;
-      result.set(pr.key, node ? summarize(node) : null);
-    });
-    return result;
+    return new Map(
+      prs.map((pr, i) => {
+        const node = data?.[`p${i}`]?.pullRequest;
+        return [pr.key, node ? summarize(node) : null];
+      })
+    );
   }
 
-  async #graphql(query) {
-    const token = pref("token");
-    return token ? this.#viaToken(query, token) : this.#viaGh(query);
-  }
-
-  async #viaToken(query, token) {
+  async #graphql(query, retried = false) {
+    const token = await this.#getToken();
     const response = await fetch("https://api.github.com/graphql", {
       method: "POST",
       headers: { Authorization: `bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ query }),
     });
+    if (response.status === 401 && !retried && !pref("token")) {
+      this.#token = null; // gh may have refreshed its login since
+      return this.#graphql(query, true);
+    }
     const json = await response.json().catch(() => null);
-    if (!response.ok || !json) {
-      throw new Error(`GitHub answered ${response.status}`);
+    // A batch with one inaccessible PR still answers 200, with data for the rest.
+    if (!response.ok || !json?.data) {
+      throw new Error(`GitHub answered ${response.status}${json?.message ? `: ${json.message}` : ""}`);
     }
     return json;
   }
 
-  async #viaGh(query) {
+  async #getToken() {
+    const configured = pref("token");
+    if (configured) {
+      return configured;
+    }
+    this.#token ??= this.#ghToken().catch(e => {
+      this.#token = null;
+      throw e;
+    });
+    return this.#token;
+  }
+
+  async #ghToken() {
     const { Subprocess } = ChromeUtils.importESModule("resource://gre/modules/Subprocess.sys.mjs");
-    const command = await this.#findGh(Subprocess);
     const proc = await Subprocess.call({
-      command,
-      arguments: ["api", "graphql", "-f", `query=${query}`],
+      command: await this.#findGh(Subprocess),
+      arguments: ["auth", "token", "--hostname", "github.com"],
       environmentAppend: true,
       stderr: "pipe",
     });
@@ -158,12 +206,11 @@ class GitHub {
     };
     const [stdout, stderr] = await Promise.all([readAll(proc.stdout), readAll(proc.stderr)]);
     const { exitCode } = await proc.wait();
-    // gh exits non-zero when one PR in the batch is missing, but still prints the rest.
-    try {
-      return JSON.parse(stdout);
-    } catch {
-      throw new Error(`gh exited ${exitCode}: ${stderr.trim() || "no output"}`);
+    const token = stdout.trim();
+    if (exitCode !== 0 || !token) {
+      throw new Error(`gh auth token failed: ${stderr.trim() || `exit ${exitCode}`}`);
     }
+    return token;
   }
 
   async #findGh(Subprocess) {

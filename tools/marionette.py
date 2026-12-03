@@ -22,6 +22,7 @@ class Marionette:
         self._recv()  # server hello
         self.send("WebDriver:NewSession", {"capabilities": {}})
         self.send("Marionette:SetContext", {"value": "chrome"})
+        self.send("WebDriver:SetTimeouts", {"script": 300_000})
 
     def _recv(self):
         while b":" not in self.buf:

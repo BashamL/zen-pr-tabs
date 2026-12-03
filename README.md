@@ -19,9 +19,11 @@ Sentry issues it links, right under it, and closing the PR tab closes them again
 On open and draft PRs, a corner mark shows the checks: a green check when they pass,
 a red cross when one fails, an amber dot while they run.
 
-Status refreshes every minute, when you switch to the tab, and when the page loads.
-It also works on tabs Zen has unloaded. GitHub's own favicon only changes while the
-page is open.
+Status refreshes every minute, when you switch to the tab, and as soon as a PR starts
+loading. It also works on tabs Zen has unloaded. GitHub's own favicon only changes while
+the page is open. Polling pauses while the window is hidden or you've been away for ten
+minutes, and windows share what they've read, so a second window asks GitHub for nothing
+new.
 
 Right-click a PR tab for:
 
@@ -32,7 +34,8 @@ Right-click a PR tab for:
 
 ## The PR tree
 
-When you open a PR that is open or a draft, these open as tabs right after it:
+The first time you look at a PR that is open or a draft, these open as tabs right after
+it. A PR you open in the background waits until you switch to it.
 
 - each preview deployment GitHub knows about for the PR's latest commit, from any
   environment whose name starts with "Preview", which is how Vercel names them
@@ -42,9 +45,10 @@ When you open a PR that is open or a draft, these open as tabs right after it:
 With [Zen Tree Tabs](https://github.com/Ludonope/zen-tree-tabs) installed, they nest
 under the PR. Without it, they sit right after it.
 
-Closing the last tab showing that PR closes them. A pinned tab is never closed. PRs that
-were already open when you install the add-on don't open trees on their own; use
-**Open PR Tree** for those.
+Closing the last tab showing that PR closes them too, as one close: a single
+**Reopen Closed Tab** brings the PR and its tree back together. A pinned tab is never
+closed. PRs that were already open when you install the add-on don't open trees on their
+own; use **Open PR Tree** for those.
 
 ## Install
 
@@ -64,8 +68,9 @@ turned on.
 
 ## Signing in to GitHub
 
-The add-on reads PRs through the [GitHub CLI](https://cli.github.com), so it sees what
-your `gh auth login` sees, private repositories included. It looks for `gh` on your
+The add-on uses your [GitHub CLI](https://cli.github.com) login, so it sees what
+`gh auth login` sees, private repositories included. It asks `gh auth token` for the
+token once, keeps it in memory, and calls GitHub's API directly. It looks for `gh` on your
 `PATH`, in `/opt/homebrew/bin` and in `/usr/local/bin`.
 
 Without `gh`, put a token in `extensions.zenprtabs.token`. A fine-grained token with
