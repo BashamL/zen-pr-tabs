@@ -17,7 +17,9 @@ Sentry issues it links, right under it, and closing the PR tab closes them again
 | Red | Closed |
 
 On open and draft PRs, a badge in the corner shows the checks: green with a check when
-they pass, red with a cross when one fails, amber while they run.
+they pass, red with a cross when one fails, amber while they run. Where Zen draws its
+sound or mute bubble on the icon (the collapsed sidebar and Essentials), the badge steps
+aside until the sound stops.
 
 On a merged PR, the same badge shows the deploy: amber while it deploys, green once it's
 live, red if it failed. It reads the deploy statuses Vercel,
@@ -25,12 +27,18 @@ Netlify and similar services post on the merge commit. When a deploy was cancell
 because the next merge started a newer one, the PR counts as deployed once that newer
 deploy succeeds, since it ships both.
 
-Status refreshes every minute (for a merged PR, until its deploy finishes, then every
-ten minutes), when you switch to the tab, and as soon as a PR starts loading. It also
-works on tabs Zen has unloaded. GitHub's own favicon only changes while
-the page is open. Polling pauses while the window is hidden or you've been away for ten
-minutes, and windows share what they've read, so a second window asks GitHub for nothing
-new.
+Status refreshes every minute, when you switch to the tab, and as soon as a PR starts
+loading. It also works on tabs Zen has unloaded, where GitHub's own favicon never
+changes. Closed PRs, merged PRs whose deploy has finished, and PRs GitHub can't show you
+(deleted, or in a repository you can't read) are checked every ten minutes instead.
+
+Polling pauses while the window is hidden or you've been away for ten minutes, and
+catches up the moment you're back. Windows share their GitHub login and what they've
+read: a PR open in several windows is asked for once, and its badge updates in all of
+them together.
+
+If GitHub doesn't answer within 20 seconds, that read is dropped and the next poll tries
+again. If you hit GitHub's rate limit, reading pauses until the limit resets.
 
 Right-click a PR tab for:
 
@@ -51,7 +59,8 @@ it. A PR you open in the background waits until you switch to it.
 - up to three Sentry issues linked in the PR description or comments
 
 With [Zen Tree Tabs](https://github.com/Ludonope/zen-tree-tabs) installed, they nest
-under the PR. Without it, they sit right after it.
+under the PR. Without it, they sit right after it. If GitHub doesn't answer while the
+tree loads, it tries again the next time you switch to the PR.
 
 Closing the last tab showing that PR closes them too, as one close: a single
 **Reopen Closed Tab** brings the PR and its tree back together. A pinned tab is never
@@ -78,8 +87,11 @@ turned on.
 
 The add-on uses your [GitHub CLI](https://cli.github.com) login, so it sees what
 `gh auth login` sees, private repositories included. It asks `gh auth token` for the
-token once, keeps it in memory, and calls GitHub's API directly. It looks for `gh` on your
-`PATH`, in `/opt/homebrew/bin` and in `/usr/local/bin`.
+token once, keeps it in memory (new windows reuse it), and calls GitHub's API directly.
+When GitHub rejects the token, it asks `gh` again, in case you've logged in since. It
+looks for `gh` on your `PATH`, then in `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`
+and `/snap/bin`, since Zen started from the Dock or Finder doesn't get your shell's
+`PATH`.
 
 Without `gh`, put a token in `extensions.zenprtabs.token`. A fine-grained token with
 read access to pull requests, commit statuses and deployments is enough. The token is
@@ -112,7 +124,9 @@ tools/build.sh                # dist/zen-pr-tabs-<version>.xpi
 ```
 
 `dev.sh` finds Zen as `zen-browser` on Linux or in `/Applications` on macOS; set
-`ZEN_BIN` otherwise.
+`ZEN_BIN` otherwise. Polling skips a window that's hidden, which includes the dev window
+while other windows cover it on macOS. Loading a PR still reads it, and **Refresh PR
+Status** reads them all.
 
 Layout:
 
