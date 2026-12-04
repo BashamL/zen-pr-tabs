@@ -12,7 +12,9 @@ const PREFS = {
   ghPath: ["string", ""],
   autoTree: ["bool", true],
   previewEnvironments: ["string", "^preview"],
-  deployChecks: ["string", "vercel|netlify|deploy"],
+  productionEnvironments: ["string", "^production"],
+  // Only until a deployment exists. Not "Vercel CI", which runs tests.
+  deployChecks: ["string", "^(vercel|netlify)\\s+[-–—]\\s|deploy"],
   pollSeconds: ["int", 60],
 };
 
@@ -55,14 +57,16 @@ function prFromKey(key) {
 const checks = urls => `statusCheckRollup { state contexts(first: 100) { nodes { __typename
   ... on CheckRun { name status conclusion${urls ? " detailsUrl" : ""} }
   ... on StatusContext { context state${urls ? " targetUrl" : ""} } } } }`;
-// A merged PR's merge commit carries its deploy: Vercel and others post a
-// status per project there, pending while it builds.
+// A merged PR's deploy is its merge commit's production deployments, which
+// Vercel, Netlify and GitHub Actions environments all record; before the first
+// one appears, the deploy statuses those services post on the commit.
+const deployments = `deployments(last: 20) { nodes { environment createdAt latestStatus { state logUrl } } }`;
 const STATUS_FIELDS = `state isDraft mergedAt mergeStateStatus reviewDecision baseRefName
   commits(last: 1) { nodes { commit { ${checks(false)} } } }
-  mergeCommit { oid ${checks(true)} }`;
+  mergeCommit { oid ${checks(true)} ${deployments} }`;
 // The default branch since a merge, for deploys a later commit took over.
 const LATER_COMMITS = since => `defaultBranchRef { target { ... on Commit {
-  history(first: 30, since: ${JSON.stringify(since)}) { nodes { oid committedDate ${checks(false)} } } } } }`;
+  history(first: 30, since: ${JSON.stringify(since)}) { nodes { oid committedDate ${checks(false)} ${deployments} } } } } }`;
 const DETAIL_FIELDS = `body comments(last: 50) { nodes { body } }
   commits(last: 1) { nodes { commit { ${checks(true)}
     deployments(last: 20) { nodes { environment createdAt latestStatus { state environmentUrl } } } } } }`;
@@ -71,6 +75,7 @@ const REQUEST_TIMEOUT_MS = 20_000;
 const GH_TIMEOUT_MS = 30_000; // long enough to answer a keychain prompt
 const BATCH = 4; // PRs per request; batches run in parallel, which beats one large query
 const FAILED = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"]);
+const DEPLOYING = new Set(["PENDING", "QUEUED", "IN_PROGRESS", "WAITING"]);
 const SENTRY_ISSUE = /https:\/\/[\w.-]*sentry\.io\/[^\s)<>"'\]]*?issues\/\d+\/?/g;
 const MAX_SENTRY = 3;
 
@@ -88,6 +93,36 @@ function checksOf(commit) {
 }
 
 /**
+ * A commit's deploys, by name: its production deployments, newest per
+ * environment (INACTIVE means a later deploy replaced it, so it shipped), and
+ * its deploy statuses still running, for a project whose deployment GitHub
+ * doesn't list yet. With no deployments at all, its deploy statuses.
+ */
+function deploysOf(commit) {
+  const production = patternPref("productionEnvironments");
+  const byEnvironment = new Map();
+  const nodes = [...(commit?.deployments?.nodes ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  for (const d of nodes) {
+    if (production.test(d.environment) && !byEnvironment.has(d.environment)) {
+      const state = d.latestStatus?.state ?? "PENDING";
+      byEnvironment.set(d.environment, {
+        name: d.environment,
+        url: d.latestStatus?.logUrl ?? null,
+        failed: FAILED.has(state),
+        pending: DEPLOYING.has(state),
+      });
+    }
+  }
+  const pattern = patternPref("deployChecks");
+  const statuses = checksOf(commit).filter(c => pattern.test(c.name));
+  if (!byEnvironment.size) {
+    return statuses;
+  }
+  // A failed status doesn't count here: Vercel reports a build it cancelled as failed.
+  return [...byEnvironment.values(), ...statuses.filter(c => c.pending)];
+}
+
+/**
  * What the badge and menu show. For an open or draft PR, `ci` is its checks;
  * for a merged one, its deploy (the merge commit's deploy checks), with
  * `phase` saying which.
@@ -95,17 +130,23 @@ function checksOf(commit) {
 function summarizeStatus(pr) {
   const state = pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : pr.isDraft ? "draft" : "open";
   if (state === "merged") {
-    const pattern = patternPref("deployChecks");
-    const deploys = checksOf(pr.mergeCommit).filter(c => pattern.test(c.name));
+    const deploys = deploysOf(pr.mergeCommit);
     const failing = deploys.filter(c => c.failed);
     const pending = deploys.filter(c => c.pending);
+    // Other checks that failed on the merge commit, such as Vercel CI. Not the
+    // badge, which is the deploy, but the menu and the tree offer them.
+    const deployPattern = patternPref("deployChecks");
+    const failedAfterMerge = checksOf(pr.mergeCommit).filter(c => c.failed && !deployPattern.test(c.name));
+    const failedAfterMergeUrl = failedAfterMerge.find(c => c.url?.startsWith("https://"))?.url ?? null;
     return {
       state,
       phase: "deploy",
       ci: !deploys.length ? null : failing.length ? "failure" : pending.length ? "pending" : "success",
       failing: failing.map(c => c.name),
       pending: pending.map(c => c.name),
-      actionUrl: [...failing, ...pending].find(c => c.url?.startsWith("https://"))?.url ?? null,
+      failedAfterMerge: failedAfterMerge.map(c => c.name),
+      failedAfterMergeUrl,
+      actionUrl: [...failing, ...pending].find(c => c.url?.startsWith("https://"))?.url ?? failedAfterMergeUrl,
       mergedAt: pr.mergedAt,
       mergeOid: pr.mergeCommit?.oid ?? null,
     };
@@ -253,7 +294,7 @@ class GitHub {
           const later = commits.filter(c => c.oid !== info.mergeOid && c.committedDate >= info.mergedAt);
           const stillFailing = [];
           for (const name of info.failing) {
-            const newest = later.map(c => checksOf(c).find(check => check.name === name)).find(Boolean);
+            const newest = later.map(c => deploysOf(c).find(deploy => deploy.name === name)).find(Boolean);
             if (!newest || newest.failed) {
               stillFailing.push(name);
             } else if (newest.pending) {

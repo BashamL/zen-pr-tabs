@@ -32,10 +32,17 @@ checks. Where Zen draws its sound or mute bubble on the icon (the collapsed side
 Essentials), the badge steps aside until the sound stops.
 
 On a merged PR, the same badge shows the deploy: amber while it deploys, green once it's
-live, red if it failed. It reads the deploy statuses Vercel,
-Netlify and similar services post on the merge commit. When a deploy was cancelled
-because the next merge started a newer one, the PR counts as deployed once that newer
-deploy succeeds, since it ships both.
+live, red if it failed. It reads the merge commit's production deployments, which
+Vercel, Netlify and GitHub Actions environments all record, so a project the deploy
+skipped doesn't count. Until the first deployment appears, it reads the deploy statuses
+those services post on the commit ("Vercel – web", not "Vercel CI", which runs tests).
+When a deploy was cancelled because the next merge started a newer one, the PR counts as
+deployed once that newer deploy succeeds, since it ships both.
+
+A check that fails on the merge commit after the merge, such as Vercel CI, doesn't
+change the deploy badge. The menu shows it ("Failed after merge: Vercel CI"), and the
+first time you look at the PR after it failed, its page opens under the PR, for a day
+after the merge.
 
 Status refreshes every minute, when you switch to the tab, and as soon as a PR starts
 loading. It also works on tabs Zen has unloaded, where GitHub's own favicon never
@@ -122,7 +129,8 @@ All in `about:config`:
 | --- | --- | --- |
 | `extensions.zenprtabs.autoTree` | `true` | Open a PR's tree when you open the PR |
 | `extensions.zenprtabs.previewEnvironments` | `^preview` | Which deployment environments count as previews (a regular expression, case-insensitive) |
-| `extensions.zenprtabs.deployChecks` | `vercel\|netlify\|deploy` | Which checks on a merge commit count as its deploy (a regular expression, case-insensitive) |
+| `extensions.zenprtabs.productionEnvironments` | `^production` | Which deployment environments count as a merged PR's deploy (a regular expression, case-insensitive) |
+| `extensions.zenprtabs.deployChecks` | `^(vercel\|netlify)\s+[-–—]\s\|deploy` | Which statuses on a merge commit count as its deploy before a deployment appears (a regular expression, case-insensitive) |
 | `extensions.zenprtabs.pollSeconds` | `60` | How often status refreshes (at least 15) |
 | `extensions.zenprtabs.ghPath` | | Full path to `gh`, when it isn't found on its own |
 | `extensions.zenprtabs.token` | | GitHub token, used instead of `gh` |

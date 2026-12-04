@@ -39,6 +39,18 @@ const check = (name, conclusion, status = "COMPLETED") => ({
   conclusion,
   detailsUrl: `https://ci.invalid/${encodeURIComponent(name)}`,
 });
+/** A commit status, as Vercel posts them. */
+const commitStatus = (context, state, url = `https://vercel.invalid/${encodeURIComponent(context)}`) => ({
+  __typename: "StatusContext",
+  context,
+  state,
+  targetUrl: url,
+});
+const deployment = (environment, state, createdAt = new Date().toISOString()) => ({
+  environment,
+  createdAt,
+  latestStatus: { state, logUrl: `https://vercel.invalid/logs/${encodeURIComponent(environment)}` },
+});
 function statusNode({
   state = "OPEN",
   draft = false,
@@ -48,6 +60,7 @@ function statusNode({
   deploy = [],
   merge = "CLEAN",
   review = null,
+  deployments = [],
 } = {}) {
   return {
     state,
@@ -57,7 +70,9 @@ function statusNode({
     reviewDecision: review,
     baseRefName: "uat",
     commits: { nodes: [{ commit: { statusCheckRollup: rollup && { state: rollup, contexts: { nodes: checks } } } }] },
-    mergeCommit: mergedAt ? { oid: "merge", statusCheckRollup: { state: "SUCCESS", contexts: { nodes: deploy } } } : null,
+    mergeCommit: mergedAt
+      ? { oid: "merge", statusCheckRollup: { state: "SUCCESS", contexts: { nodes: deploy } }, deployments: { nodes: deployments } }
+      : null,
   };
 }
 function details({ previews = [], failing = [], sentry = [] } = {}) {
@@ -84,6 +99,7 @@ function details({ previews = [], failing = [], sentry = [] } = {}) {
 }
 
 const FIXTURES = {}; // PR number -> { status, details }
+let LATER = []; // the default branch's commits after a merge, newest first
 const github = { calls: 0, detailCalls: 0, fail: null, hang: false };
 
 function stubFetch(win) {
@@ -108,6 +124,10 @@ function stubFetch(win) {
         status: failure.status ?? 502,
         headers: failure.headers ?? {},
       });
+    }
+    if (query.includes("defaultBranchRef")) {
+      const later = { repository: { defaultBranchRef: { target: { history: { nodes: LATER } } } } };
+      return new win.Response(JSON.stringify({ data: later }), { status: 200 });
     }
     const data = {};
     for (const [, alias, number] of query.matchAll(/(p\d+): repository\([^)]*\) \{ pullRequest\(number: (\d+)\)/g)) {
@@ -153,6 +173,7 @@ async function reset() {
   gBrowser.removeTabs(gBrowser.tabs.filter(t => t !== blank), { animate: false });
   await wait(100);
   Object.assign(github, { calls: 0, detailCalls: 0, fail: null, hang: false });
+  LATER = [];
   await IOUtils.remove(FAKE_GH_LOG, { ignoreAbsent: true });
   for (const win of windows()) {
     restartApp(win);
@@ -235,6 +256,107 @@ test("badge: menu line names what fails, deploys or blocks the merge", async () 
     await hidden;
   }
   eq(labels, ["Failing: lint", "Deploying: Vercel – web", "Needs approval, behind uat", "Merge conflicts with uat"], "menu lines");
+});
+
+async function menuLine(tab) {
+  const menu = document.getElementById("tabContextMenu");
+  const event = new MouseEvent("contextmenu", { bubbles: true });
+  tab.dispatchEvent(event);
+  const shown = new Promise(r => menu.addEventListener("popupshown", r, { once: true }));
+  menu.openPopup(tab, "after_start", 0, 0, true, false, event);
+  await shown;
+  const item = document.getElementById("zpr-context-status");
+  const line = { label: item.hidden ? null : item.getAttribute("label"), enabled: !item.disabled };
+  const hidden = new Promise(r => menu.addEventListener("popuphidden", r, { once: true }));
+  menu.hidePopup();
+  await hidden;
+  return line;
+}
+const justMerged = () => new Date(Date.now() - 5 * 60_000).toISOString();
+
+test("deploy: a production deployment decides, not a failed Vercel CI", async () => {
+  const n = pr({
+    state: "MERGED",
+    mergedAt: justMerged(),
+    deploy: [commitStatus("Vercel CI", "FAILURE"), commitStatus("Vercel – web", "SUCCESS"), commitStatus("Vercel – docs", "SUCCESS")],
+    deployments: [deployment("Production – web", "SUCCESS")],
+  });
+  const tab = open(n);
+  await until(() => badged(tab, "merged"), "badge");
+  eq(tab.getAttribute("zpr-ci"), "success", "deploy badge");
+  eq(await menuLine(tab), { label: "Failed after merge: Vercel CI", enabled: true }, "menu line");
+});
+
+test("deploy: before any deployment, the deploy statuses (Vercel CI isn't one)", async () => {
+  const n = pr({
+    state: "MERGED",
+    mergedAt: justMerged(),
+    deploy: [commitStatus("Vercel CI", "FAILURE"), commitStatus("Vercel – web", "PENDING")],
+  });
+  const tab = open(n);
+  await until(() => badged(tab, "merged"), "badge");
+  eq(tab.getAttribute("zpr-ci"), "pending", "deploy badge");
+});
+
+test("deploy: a project still building counts next to a finished deployment", async () => {
+  const n = pr({
+    state: "MERGED",
+    mergedAt: justMerged(),
+    deploy: [commitStatus("Vercel – web", "SUCCESS"), commitStatus("Vercel – api", "PENDING")],
+    deployments: [deployment("Production – web", "SUCCESS")],
+  });
+  const tab = open(n);
+  await until(() => badged(tab, "merged"), "badge");
+  eq(tab.getAttribute("zpr-ci"), "pending", "deploy badge");
+});
+
+test("deploy: a failed production deployment is red, and says which", async () => {
+  const n = pr({
+    state: "MERGED",
+    mergedAt: justMerged(),
+    deploy: [commitStatus("Vercel – web", "FAILURE")],
+    deployments: [deployment("Production – web", "FAILURE")],
+  });
+  const tab = open(n);
+  await until(() => badged(tab, "merged"), "badge");
+  eq(tab.getAttribute("zpr-ci"), "failure", "deploy badge");
+  eq(await menuLine(tab), { label: "Deploy failed: Production – web", enabled: true }, "menu line");
+});
+
+test("deploy: a cancelled deploy counts once a later merge deployed", async () => {
+  const mergedAt = justMerged();
+  const n = pr({ state: "MERGED", mergedAt, deployments: [deployment("Production – web", "ERROR", mergedAt)] });
+  LATER = [
+    {
+      oid: "later",
+      committedDate: new Date(Date.parse(mergedAt) + 60_000).toISOString(),
+      statusCheckRollup: { state: "SUCCESS", contexts: { nodes: [] } },
+      deployments: { nodes: [deployment("Production – web", "SUCCESS")] },
+    },
+  ];
+  const tab = open(n);
+  await until(() => badged(tab, "merged"), "badge");
+  eq(tab.getAttribute("zpr-ci"), "success", "deploy badge");
+});
+
+test("after merge: a failed check opens under the PR, once", async () => {
+  const n = pr({
+    state: "MERGED",
+    mergedAt: justMerged(),
+    deploy: [commitStatus("Vercel CI", "FAILURE", "https://vercel.invalid/ci/run")],
+    deployments: [deployment("Production – web", "SUCCESS")],
+  });
+  const tab = open(n);
+  await until(() => badged(tab, "merged"), "badge");
+  eq(treeOf(window, n).length, 0, "tree while in the background");
+  gBrowser.selectedTab = tab;
+  await until(() => treeOf(window, n).length === 1, "the failed check under the PR");
+  gBrowser.removeTab(treeOf(window, n)[0]);
+  gBrowser.selectedTab = gBrowser.tabs[0];
+  await wait(100);
+  gBrowser.selectedTab = tab;
+  await wait(500);
+  eq(treeOf(window, n).length, 0, "reopened after you closed it");
 });
 
 test("a PR GitHub can't show is cached, not asked for every time", async () => {

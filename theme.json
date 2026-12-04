@@ -4,7 +4,7 @@
   "description": "GitHub pull request status on Zen tabs, and the PR's preview, failing check and Sentry issues opened under it.",
   "homepage": "https://github.com/BashamL/zen-pr-tabs",
   "author": "BashamL",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "tags": ["tabs", "github", "pull requests", "developer"],
   "createdAt": "2026-12-03",
   "readme": "README.md",

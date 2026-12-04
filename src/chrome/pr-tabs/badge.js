@@ -113,5 +113,8 @@ function statusLine(info) {
     const line = info.blockers.join(", ");
     return line[0].toUpperCase() + line.slice(1);
   }
+  if (info?.failedAfterMerge?.length) {
+    return `Failed after merge: ${names(info.failedAfterMerge)}`;
+  }
   return null;
 }

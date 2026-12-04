@@ -9,6 +9,7 @@
 const STALE_MS = 15_000; // a PR you switch to or load is re-read when older than this
 const FINAL_STALE_MS = 10 * 60_000; // closed PRs and finished deploys rarely change
 const DEPLOY_WAIT_MS = 30 * 60_000; // how long after a merge a deploy may still appear
+const AFTER_MERGE_MS = 24 * 60 * 60_000; // a check failing after a merge opens under the PR only this soon after it
 const IDLE_MS = 10 * 60_000; // no polling after this long without input
 const MIN_POLL_SECONDS = 15;
 
@@ -182,6 +183,7 @@ class PrTabs {
       this.#read([pr]);
     } else {
       this.#maybeOpenTree(tab, pr, this.#lookup(pr.key).info);
+      this.#maybeOpenFailedAfterMerge(tab, pr, this.#lookup(pr.key).info);
     }
   }
 
@@ -387,6 +389,7 @@ class PrTabs {
       decorate(tab, key, info);
       if (tab.selected) {
         this.#maybeOpenTree(tab, prFromKey(key), info);
+        this.#maybeOpenFailedAfterMerge(tab, prFromKey(key), info);
       }
     }
   }
@@ -403,6 +406,28 @@ class PrTabs {
     if (!(await this.#openTree(tab, pr))) {
       this.tree.unmarkOpened(tab, pr.key); // GitHub didn't answer: try again next time
     }
+  }
+
+  /**
+   * A check that failed on a merged PR's merge commit (Vercel CI, say) opens in
+   * its tree the first time you look at the PR after it failed, while the
+   * merge is recent.
+   */
+  #maybeOpenFailedAfterMerge(tab, pr, info) {
+    const mark = `${pr?.key}!merge`;
+    if (
+      !pr ||
+      !tab.selected ||
+      !pref("autoTree") ||
+      info?.state !== "merged" ||
+      !info.failedAfterMergeUrl ||
+      Date.now() - Date.parse(info.mergedAt) > AFTER_MERGE_MS ||
+      this.tree.wasOpened(tab, mark)
+    ) {
+      return;
+    }
+    this.tree.markOpened(tab, mark);
+    this.tree.open(tab, pr.key, { previews: [], failedCheckUrl: info.failedAfterMergeUrl, sentry: [] });
   }
 
   /** Opens a PR's tree; false when its details couldn't be read. */
@@ -450,9 +475,15 @@ class PrTabs {
       if (!url) {
         url = (await this.github.readDetails(pr).catch(e => this.github.warnOnce(e)))?.failedCheckUrl;
       }
-      if (url) {
-        gBrowser.addTrustedTab(url, { openerBrowser: tab.linkedBrowser });
+      if (!url) {
+        return;
       }
+      // Under the PR, so it closes with its tree; switched to if it's open already.
+      const existing = gBrowser.tabs.find(t => !t.closing && urlOf(t) === url);
+      if (!existing) {
+        this.tree.open(tab, pr.key, { previews: [], failedCheckUrl: url, sentry: [] });
+      }
+      gBrowser.selectedTab = existing ?? this.tree.ownedBy(pr.key).at(-1) ?? gBrowser.selectedTab;
     });
     const open = item("zpr-context-open", "Open PR Tree", (tab, pr) => {
       this.tree.markOpened(tab, pr.key);
